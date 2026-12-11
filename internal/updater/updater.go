@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	DefaultRepo = "Dearonski/xkeen-panel"
+	DefaultRepo = "council-estate/xkeen-panel-mips"
 
 	checkEvery = 12 * time.Hour
 	tickEvery  = 10 * time.Minute

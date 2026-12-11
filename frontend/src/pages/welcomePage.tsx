@@ -42,7 +42,7 @@ const STEPS: StepId[] = ['subscription', 'devices', 'start']
 export const SETUP_LATER_KEY = 'xkeen_setup_later'
 
 const INSTALL =
-    'curl -fsSL https://raw.githubusercontent.com/Dearonski/xkeen-panel/main/install.sh | sh -s -- --with-xkeen'
+    'curl -fsSL https://raw.githubusercontent.com/council-estate/xkeen-panel-mips/main/install.sh | sh -s -- --with-xkeen'
 
 export function useSetupState() {
     return useQuery({
