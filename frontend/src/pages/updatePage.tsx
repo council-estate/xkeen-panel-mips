@@ -66,7 +66,7 @@ export function UpdatePage() {
             <>
                 <PageTitle title='Обновления' back={back} />
                 <div className='grid grid-cols-1 gap-5 lg:grid-cols-2 lg:items-start'>
-                    <Group title='Панель'>
+                    <Group title="Панель · council_estate's fork">
                         <Row
                             label='Самообновление недоступно'
                             hint={u.reason}
@@ -87,7 +87,7 @@ export function UpdatePage() {
 
             <div className='grid grid-cols-1 gap-5 lg:grid-cols-2 lg:items-start'>
                 <Group
-                    title='Панель'
+                    title="Панель · council_estate's fork"
                     footer={
                         u.auto
                             ? `Новые версии ставятся сами ночью, в ${hour}:00 по времени роутера.`

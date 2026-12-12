@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 )
 
 const (
@@ -42,6 +43,26 @@ type CustomRouting struct {
 	Block     RoutingGroup `json:"block"`
 }
 
+// RuleCount returns the total number of domain and IP rules across all three groups.
+func (c CustomRouting) RuleCount() int {
+	return len(c.Direct.Domains) + len(c.Direct.IPs) +
+		len(c.Proxy.Domains) + len(c.Proxy.IPs) +
+		len(c.Block.Domains) + len(c.Block.IPs)
+}
+
+// RoutingBackup stores the previous CustomRouting snapshot saved right before an update.
+type RoutingBackup struct {
+	SavedAt time.Time     `json:"saved_at"`
+	Routing CustomRouting `json:"routing"`
+}
+
+// RoutingBackupInfo summarizes the available rollback snapshot for the UI.
+type RoutingBackupInfo struct {
+	SavedAt   time.Time `json:"saved_at"`
+	RuleCount int       `json:"rule_count"`
+	BlockQUIC bool      `json:"block_quic"`
+}
+
 func DefaultCustomRouting() CustomRouting {
 	return CustomRouting{
 		Order:  append([]string(nil), defaultRouteOrder...),
@@ -64,23 +85,29 @@ func (c CustomRouting) group(name string) RoutingGroup {
 	}
 }
 
-// RoutingStore persists CustomRouting in data/routing.json.
+// RoutingStore persists CustomRouting in data/routing.json and keeps the
+// previous snapshot in data/routing.prev.json for one-click rollback.
 type RoutingStore struct {
-	path string
-	mu   sync.RWMutex
-	cfg  CustomRouting
+	path       string
+	backupPath string
+	mu         sync.RWMutex
+	cfg        CustomRouting
+	backup     *RoutingBackup
 }
 
 func NewRoutingStore(dataDir string) *RoutingStore {
 	return &RoutingStore{
-		path: filepath.Join(dataDir, "routing.json"),
-		cfg:  DefaultCustomRouting(),
+		path:       filepath.Join(dataDir, "routing.json"),
+		backupPath: filepath.Join(dataDir, "routing.prev.json"),
+		cfg:        DefaultCustomRouting(),
 	}
 }
 
 func (s *RoutingStore) Load() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
+	s.backup = loadRoutingBackup(s.backupPath)
 
 	data, err := os.ReadFile(s.path)
 	if err != nil {
@@ -106,10 +133,52 @@ func (s *RoutingStore) Load() error {
 	return nil
 }
 
+func loadRoutingBackup(path string) *RoutingBackup {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var b RoutingBackup
+	if err := json.Unmarshal(data, &b); err != nil {
+		return nil
+	}
+	if norm, err := NormalizeCustomRouting(b.Routing); err == nil {
+		b.Routing = norm
+	} else {
+		b.Routing.Order = normalizeRouteOrder(b.Routing.Order)
+	}
+	return &b
+}
+
 func (s *RoutingStore) Get() CustomRouting {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return cloneCustomRouting(s.cfg)
+}
+
+func (s *RoutingStore) Backup() (RoutingBackup, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.backup == nil {
+		return RoutingBackup{}, false
+	}
+	return RoutingBackup{
+		SavedAt: s.backup.SavedAt,
+		Routing: cloneCustomRouting(s.backup.Routing),
+	}, true
+}
+
+func (s *RoutingStore) BackupInfo() *RoutingBackupInfo {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.backup == nil {
+		return nil
+	}
+	return &RoutingBackupInfo{
+		SavedAt:   s.backup.SavedAt,
+		RuleCount: s.backup.Routing.RuleCount(),
+		BlockQUIC: s.backup.Routing.BlockQUIC,
+	}
 }
 
 func (s *RoutingStore) Set(cfg CustomRouting) error {
@@ -119,6 +188,20 @@ func (s *RoutingStore) Set(cfg CustomRouting) error {
 	if err := os.MkdirAll(filepath.Dir(s.path), 0700); err != nil {
 		return err
 	}
+
+	var nextBackup *RoutingBackup
+	if !equalCustomRouting(s.cfg, cfg) {
+		snap := RoutingBackup{
+			SavedAt: time.Now().UTC(),
+			Routing: cloneCustomRouting(s.cfg),
+		}
+		if bData, err := json.MarshalIndent(snap, "", "  "); err == nil {
+			if err := writeFileAtomic(s.backupPath, bData, 0600); err == nil {
+				nextBackup = &snap
+			}
+		}
+	}
+
 	data, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
 		return err
@@ -126,8 +209,36 @@ func (s *RoutingStore) Set(cfg CustomRouting) error {
 	if err := writeFileAtomic(s.path, data, 0600); err != nil {
 		return err
 	}
+	if nextBackup != nil {
+		s.backup = nextBackup
+	}
 	s.cfg = cloneCustomRouting(cfg)
 	return nil
+}
+
+func equalCustomRouting(a, b CustomRouting) bool {
+	if a.BlockQUIC != b.BlockQUIC {
+		return false
+	}
+	return equalStringSlices(a.Order, b.Order) &&
+		equalStringSlices(a.Direct.Domains, b.Direct.Domains) &&
+		equalStringSlices(a.Direct.IPs, b.Direct.IPs) &&
+		equalStringSlices(a.Proxy.Domains, b.Proxy.Domains) &&
+		equalStringSlices(a.Proxy.IPs, b.Proxy.IPs) &&
+		equalStringSlices(a.Block.Domains, b.Block.Domains) &&
+		equalStringSlices(a.Block.IPs, b.Block.IPs)
+}
+
+func equalStringSlices(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }
 
 func cloneCustomRouting(c CustomRouting) CustomRouting {

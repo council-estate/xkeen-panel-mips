@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
     IconActivity,
     IconBan,
+    IconCheck,
     IconChevronRight,
     IconRefresh,
     IconAdjustmentsHorizontal,
@@ -28,6 +29,8 @@ import {
 } from '@/hooks/usePanelData'
 import { serverCountry } from '@/lib/format'
 import { api } from '@/lib/api'
+import { ACCENTS, useAccent } from '@/lib/theme'
+import { cn } from '@/lib/utils'
 import { passkeySupported, registerPasskey } from '@/lib/webauthn'
 import type { Status } from '@/types'
 
@@ -88,6 +91,8 @@ export function SettingsPage() {
     })
     const avoid = settings.data?.avoid_countries ?? []
     const refresh = settings.data?.subscription_refresh_minutes ?? 0
+    const [accent, setAccent] = useAccent()
+    const activeAccent = ACCENTS.find(a => a.id === accent) ?? ACCENTS[0]
 
     return (
         <>
@@ -245,10 +250,64 @@ export function SettingsPage() {
                     />
                 </Group>
 
+                <Group
+                    title='Внешний вид'
+                    footer='Цветовой акцент применяется сразу и сохраняется в браузере на этом устройстве.'
+                >
+                    <div className='flex flex-col gap-3 py-3'>
+                        <div className='flex items-center justify-between gap-2'>
+                            <span className='text-[17px] tracking-[-0.43px]'>
+                                Цветовой акцент
+                            </span>
+                            <span className='text-[15px] text-muted-foreground'>
+                                {activeAccent.label}
+                            </span>
+                        </div>
+                        <div
+                            role='radiogroup'
+                            aria-label='Цветовой акцент'
+                            className='flex flex-wrap items-center gap-2.5'
+                        >
+                            {ACCENTS.map(a => {
+                                const selected = a.id === accent
+                                return (
+                                    <button
+                                        key={a.id}
+                                        type='button'
+                                        role='radio'
+                                        aria-checked={selected}
+                                        aria-label={a.label}
+                                        title={a.label}
+                                        onClick={() => setAccent(a.id)}
+                                        className={cn(
+                                            'flex size-10 cursor-pointer items-center justify-center rounded-full transition-transform active:scale-90',
+                                            selected
+                                                ? 'ring-2 ring-white ring-offset-2 ring-offset-card'
+                                                : 'opacity-85 hover:scale-105 hover:opacity-100',
+                                        )}
+                                        style={{ background: a.swatch }}
+                                    >
+                                        {selected && (
+                                            <IconCheck
+                                                className='size-5 text-white'
+                                                stroke={2.8}
+                                            />
+                                        )}
+                                    </button>
+                                )
+                            })}
+                        </div>
+                    </div>
+                </Group>
+
                 <Group>
                     <Row label='Выйти' tone='destructive' onClick={logout} />
                 </Group>
             </div>
+
+            <p className='px-4 text-center text-xs text-label-tertiary'>
+                XKeen Panel{status?.panel_version ? ` ${status.panel_version}` : ''} · council_estate&apos;s fork
+            </p>
         </>
     )
 }

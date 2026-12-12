@@ -178,4 +178,44 @@ func TestRoutingStoreRoundtrip(t *testing.T) {
 	if !got.BlockQUIC || len(got.Order) != 3 || got.Order[0] != "direct" || len(got.Direct.Domains) != 1 || got.Direct.Domains[0] != "domain:bank.ru" {
 		t.Errorf("reloaded = %+v, want %+v", got, want)
 	}
+	if info := reloaded.BackupInfo(); info == nil || info.RuleCount != 0 {
+		t.Fatalf("expected initial empty backup snapshot after first Set, got %+v", info)
+	}
+
+	// Second distinct Set saves `want` into backup
+	next := CustomRouting{
+		Order:     []string{"block", "direct", "proxy"},
+		BlockQUIC: false,
+		Direct:    RoutingGroup{Domains: []string{"domain:gosuslugi.ru"}, IPs: []string{}},
+		Proxy:     RoutingGroup{Domains: []string{}, IPs: []string{}},
+		Block:     RoutingGroup{Domains: []string{}, IPs: []string{}},
+	}
+	if err := reloaded.Set(next); err != nil {
+		t.Fatalf("second Set: %v", err)
+	}
+	backup, ok := reloaded.Backup()
+	if !ok {
+		t.Fatal("expected backup to exist after second Set")
+	}
+	if !backup.Routing.BlockQUIC || backup.Routing.RuleCount() != 4 {
+		t.Fatalf("backup = %+v, want 4 rules and BlockQUIC=true", backup.Routing)
+	}
+
+	// Saving identical config must not overwrite backup with `next`
+	if err := reloaded.Set(next); err != nil {
+		t.Fatalf("identical Set: %v", err)
+	}
+	backupAfterSame, ok := reloaded.Backup()
+	if !ok || backupAfterSame.Routing.RuleCount() != 4 {
+		t.Fatalf("identical Set overwrote backup: %+v", backupAfterSame)
+	}
+
+	// Reload from disk preserves backup
+	reloaded2 := NewRoutingStore(dir)
+	if err := reloaded2.Load(); err != nil {
+		t.Fatalf("second reload Load: %v", err)
+	}
+	if info := reloaded2.BackupInfo(); info == nil || info.RuleCount != 4 || !info.BlockQUIC {
+		t.Fatalf("reloaded backup info = %+v, want RuleCount=4 BlockQUIC=true", info)
+	}
 }

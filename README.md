@@ -1,187 +1,229 @@
-# XKeen Panel
+# XKeen Panel (MIPS & Extended Fork)
 
-Web panel for managing [XKeen](https://github.com/jameszeroX/XKeen)/Xray on Keenetic routers.
+Веб-панель для управления [XKeen](https://github.com/jameszeroX/XKeen) / Xray на роутерах Keenetic.
 
-Supports both the jameszeroX fork (**XKeen 2.x**, `S05xkeen`) and the original
-Skrill0 layout (1.x, `S24xray`) — the layout, the active proxy core
-(Xray/Mihomo) and the proxying mode are detected at startup.
+Форк оригинальной [Dearonski/xkeen-panel](https://github.com/Dearonski/xkeen-panel) с поддержкой процессоров **big-endian MIPS** (например, Keenetic Giga SE KN-2410), несколькими подписками, парсером Xray JSON-подписок, визуальным редактором маршрутизации, переключателем блокировки QUIC и усиленной защитой.
+
+Поддерживает как форк jameszeroX (**XKeen 2.x**, `S05xkeen`), так и классическую схему Skrill0 (1.x, `S24xray`) — расположение файлов, активное ядро (Xray/Mihomo) и режим проксирования определяются автоматически при запуске.
 
 <p align="center">
-  <img src="docs/screenshots/desktop.png" alt="Home on a desktop" width="100%">
+  <img src="docs/screenshots/desktop.png" alt="Главная на компьютере" width="100%">
 </p>
 <p align="center">
-  <img src="docs/screenshots/home.png" alt="Home" width="24%">
-  <img src="docs/screenshots/servers.png" alt="Servers" width="24%">
-  <img src="docs/screenshots/devices.png" alt="Devices" width="24%">
-  <img src="docs/screenshots/settings.png" alt="Settings" width="24%">
+  <img src="docs/screenshots/home.png" alt="Главная" width="24%">
+  <img src="docs/screenshots/servers.png" alt="Серверы" width="24%">
+  <img src="docs/screenshots/devices.png" alt="Устройства" width="24%">
+  <img src="docs/screenshots/settings.png" alt="Настройки" width="24%">
 </p>
 
-## Features
+---
 
-- **First-run wizard** — subscription, devices and launch in three steps; on a
-  fresh XKeen install the panel writes the whole Xray config itself
-- **Balancer pool** — the fastest servers of the subscription in a `leastPing`
-  pool; Xray leaves a dead node without a restart
-- **Any server by hand** — pin any subscription server, in the pool or not; if
-  it dies, the panel moves to another server of the same country
-- **Sites** — a site that fails on some servers goes through one that opens it
-  and stays there until that server stops working, so its exit IP does not move
-  between connections — see [A site that opens only through some servers](docs/guides/sentry.md);
-  a site can also be judged by the country it reports seeing you in — see
-  [TikTok that keeps showing the Russian feed](docs/guides/tiktok.md)
-- **One exit IP** — lock a site to a single server; if its IP or country
-  changes, the site is cut off instead of moved, and a router-level kill switch
-  covers core restarts — see [Claude Code through one exit IP](docs/guides/claude-code.md)
-- **Honest status** — checks go through the proxy via a local Xray inbound, so
-  a working router uplink is never mistaken for a working VPN
-- **Devices** — choose which devices go through the VPN; the panel manages the
-  Keenetic `xkeen` policy through the router's own API
-- **Self-update** — installs new releases at night; a release that fails to
-  start is replaced with the previous one by itself
-- **Xray updates** — one tap installs the latest Xray release after testing it
-  against the current configs; if the core does not come up, the old one returns
-- **XKeen and geo database updates** — the same page updates XKeen itself
-  (`xkeen -uk`) and the GeoIP/GeoSite bases (`xkeen -ug`), so everything the
-  proxy runs on is updated without a terminal
-- **XKeen settings** — proxying ports, port and IP exclusions, GitHub proxy
-- **Authentication** — passkey (Face ID / Touch ID) or password with TOTP
-- **iPhone home screen** — adds as a standalone app
+## Что добавлено в этом форке
 
-## Installation
+- **Поддержка big-endian MIPS (`mips`, softfloat)** — полноценные сборки для роутеров на чипах EcoNet EN75xx (Keenetic Giga SE KN-2410 и аналоги) наряду с `aarch64` и `mipsel`:
+  - автоопределение архитектуры в `install.sh` через `opkg print-architecture`;
+  - самообновление панели с релизов этого репозитория для всех трёх архитектур;
+  - при обновлении ядра Xray из панели на `mips` автоматически выбирается `xray_softfloat` из `Xray-linux-mips32.zip`.
+- **Несколько подписок** — можно подключить сразу несколько провайдеров:
+  - автоматическое название подписки из HTTP-заголовка `profile-title` (включая `base64:`) или имя вручную;
+  - независимое обновление: если одна подписка временно недоступна, кэш её серверов сохраняется, а остальные обновляются штатно;
+  - тумблер **«В общем пуле»** у каждой подписки: резервную подписку можно исключить из автопула и автопереключения, но при этом вручную закреплять её серверы (📌) или назначать их конкретным сайтам;
+  - во вкладке **«Сайты»** появился выбор конкретных подписок как источника серверов;
+  - автоматическая миграция старого формата `subscription.json` с одной подпиской.
+- **Поддержка Xray JSON-подписок** — помимо стандартных URI (`vless://`, `vmess://`, `trojan://`, `ss://`), панель понимает подписки в формате JSON-конфигов Xray (массив конфигов или одиночный конфиг, в чистом виде или base64 — как у Liberty VPN, Happ, v2rayN):
+  - извлекаются только прокси-outbounds (`vless`, `shadowsocks`, `trojan`, `vmess`) и названия (`remarks`), а провайдерские `routing`, `dns`, `inbounds`, балансировщики и decoy-заглушки игнорируются — маршрутизация роутера остаётся полностью под вашим контролем;
+  - поддержка `xhttpSettings` (включая `extra`), `finalmask` (`fm`) и `tlsSettings.verifyPeerCertByName` (`vcn`).
+- **Вкладка «Маршруты»** — визуальное управление правилами маршрутизации Xray без ручного редактирования `05_routing.json`:
+  - 3 панели правил: **Direct** (напрямую мимо VPN), **Proxy** (принудительно через VPN) и **Block** (блокировка);
+  - настраиваемый порядок приоритета групп (`↑` / `↓`);
+  - поддержка всех основных форматов Xray: `domain:`, `full:`, `keyword:`, `regexp:`, IP/CIDR (IPv4 и IPv6), `geosite:`, `geoip:` и `ext:*.dat:*` (панель показывает список `.dat`-файлов, установленных на роутере);
+  - быстрый переключатель **«Отключить весь трафик QUIC»** (`UDP/443 → block`) в верхней части страницы;
+  - **импорт, экспорт и откат маршрутов** в формате JSON (скачать `xkeen-routes.json` или скопировать в буфер обмена; при импорте — выбор файла или вставка текста, режимы **«Добавить»** без дублей и **«Заменить»**; перед каждым сохранением прошлая версия автоматически бэкапится в `data/routing.prev.json` с кнопкой отката в панели);
+  - каждое сохранение проверяется через `xkeen -xtest` с автоматическим откатом `05_routing.json` при ошибке.
+- **Смена цветового акцента** — в разделе **Настройки → Внешний вид** доступно 7 цветовых тем (*Индиго, Изумруд, Неон, Малина, Янтарь, Фиолет, Графит*) с перекраской фона, стекла, логотипа, кнопок и `theme-color` браузера.
+- **Усиление безопасности и надёжности**:
+  - исправлен rate-limiter (отделяется TCP-порт клиента, защищены вход и первичная настройка `/api/auth/setup`, ограничена память под IP);
+  - REST API принимает JWT только из заголовка `Authorization` (параметр `?token=` оставлен только для SSE), а query string не попадает в логи;
+  - добавлены заголовки безопасности (`X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy`), лимиты размера HTTP-запросов и подписок (16 МБ) и `ReadHeaderTimeout`;
+  - защита от SSRF при загрузке подписок (разрешены только `http`/`https`, заблокированы запросы и редиректы на локальный RCI роутера `127.0.0.1:79`);
+  - атомарная запись критичных файлов (`temp + fsync + rename`) для защиты данных на USB-флешке при отключении питания;
+  - общий мьютекс на запись `05_routing.json` между фоновыми проверками «Сайтов», пулом и ручным сохранением «Маршрутов».
 
-### Requirements
+## Базовые возможности панели
 
-- Keenetic router with [Entware](https://help.keenetic.com/hc/ru/articles/360021214160)
-  on a USB drive
-- Keenetic components **Netfilter kernel modules** (required) and **IPv6
-  protocol** (recommended), enabled in the router's general settings
+- **Мастер первого запуска** — подписка, устройства и запуск в 3 шага; на чистом XKeen панель сама генерирует рабочий конфиг Xray.
+- **Балансировщик (пул)** — самые быстрые серверы в `leastPing`-пуле; при падении узла Xray переключается без перезапуска ядра.
+- **Ручной выбор и закрепление сервера** — можно выбрать любой сервер из подписок (в пуле или вне его); при падении watchdog переключит на другой узел той же страны.
+- **Сайты** — маршрутизация отдельных доменов/сервисов через рабочие для них серверы (см. [гайд по Sentry](docs/guides/sentry.md)) или по стране, которую видит сервис (см. [гайд по TikTok](docs/guides/tiktok.md)).
+- **Один выходной IP (lock)** — жёсткая привязка сайта к одному серверу с kill switch на уровне netfilter при рестарте ядра (см. [гайд по Claude Code](docs/guides/claude-code.md)).
+- **Честная проверка доступности** — пробы идут через локальный SOCKS-inbound Xray (`probe_addr`), а не в обход прокси.
+- **Устройства** — управление политикой `xkeen` через локальный API Keenetic (RCI): в один клик включайте/отключайте VPN для конкретных устройств в сети.
+- **Обновления из браузера** — самообновление панели по ночам с автооткатом при сбое, обновление ядра Xray (с проверкой конфига перед заменой), обновление XKeen (`xkeen -uk`) и геобаз (`xkeen -ug`).
+- **Настройки XKeen** — порты проксирования, исключения портов и IP, GitHub-прокси.
+- **Авторизация и PWA** — Passkey (Face ID / Touch ID) или пароль + TOTP; на iPhone добавляется на домашний экран как отдельное приложение.
 
-### Quick install
+---
 
-Connect to the router's Entware over SSH (`root`, usually port 222) and run.
+## Установка и обновление
 
-Panel and XKeen together, on a router without XKeen:
+### Поддерживаемые архитектуры
+
+| Архитектура | Бинарник | Примеры роутеров Keenetic |
+|-------------|----------|---------------------------|
+| `aarch64` | `xkeen-panel-aarch64` | Giga (KN-1011/1012), Ultra (KN-1811), Peak (KN-2710), Hopper (KN-3810/3811) и др. ARM64 |
+| `mipsel` | `xkeen-panel-mipsel` | Модели на MediaTek MT7621 / little-endian MIPS (Viva KN-1910, Giga KN-1010, Ultra KN-1810 и др.) |
+| `mips` | `xkeen-panel-mips` | Модели на EcoNet EN75xx / big-endian MIPS softfloat (Giga SE KN-2410, Hero DSL и др.) |
+
+### Требования
+
+- Роутер Keenetic с установленным [Entware](https://help.keenetic.com/hc/ru/articles/360021214160) на USB-накопителе.
+- Включённый компонент Keenetic **«Модули ядра подсистемы Netfilter»** (обязательно) и **«Протокол IPv6»** (рекомендуется) в *Общих настройках* роутера.
+
+### Быстрая установка одной командой
+
+Подключитесь к Entware роутера по SSH (`root`, обычно порт `222`) и выполните нужную команду.
+
+**Вариант 1 — чистая установка панели вместе с XKeen** (если XKeen ещё не стоит):
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/council-estate/xkeen-panel-mips/main/install.sh | sh -s -- --with-xkeen
 ```
 
-The panel only, when XKeen is already installed — also the way to update:
+**Вариант 2 — только панель** (если XKeen уже установлен, а также для ручного обновления панели):
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/council-estate/xkeen-panel-mips/main/install.sh | sh
 ```
 
-Then open `http://<router IP>:3000`, create an account and follow the wizard.
-
-Installer options:
-
-| Option | Effect |
-|--------|--------|
-| `--with-xkeen` | Install XKeen first if it is missing (Xray core, geo databases, no GeoIPSET) |
-| `--mihomo` | With `--with-xkeen`, install the Mihomo core as well |
-| `--check` | Only check the router — components, free space, GitHub access — and change nothing |
-| `aarch64` / `mipsel` / `mips` | Override the detected architecture |
-
-Downloads fall back to GitHub mirrors when GitHub is unreachable, and the panel
-binary is checked against the release's `SHA256SUMS`. An existing
-`config.yaml` is never overwritten; the previous binary is kept as
-`/opt/sbin/xkeen-panel.bak`.
-
-> Installing XKeen through `--with-xkeen` runs XKeen's own non-interactive
-> installer (`xkeen -i auto`) with autostart left off — the wizard turns it on
-> once the panel has written a working config.
-
-## Usage
+**Вариант 3 — только проверить готовность роутера** (ничего не устанавливает и не меняет):
 
 ```sh
-# Start / stop / restart
+curl -fsSL https://raw.githubusercontent.com/council-estate/xkeen-panel-mips/main/install.sh | sh -s -- --check
+```
+
+После установки откройте в браузере `http://<IP роутера>:3000`, создайте учётную запись и пройдите мастер настройки.
+
+### Параметры установщика
+
+| Параметр | Действие |
+|----------|----------|
+| `--with-xkeen` | Установить XKeen (ядро Xray и геобазы, без GeoIPSET), если он ещё не установлен |
+| `--mihomo` | Вместе с `--with-xkeen` дополнительно установить ядро Mihomo |
+| `--check` | Только проверить роутер (права, Entware, компоненты Keenetic, свободное место, доступ к GitHub) |
+| `aarch64` / `mipsel` / `mips` | Задать архитектуру вручную, если автоопределение не сработало (также принимаются `arm64`, `mipsle`, `mipsbe`, `mips32`) |
+
+Пример с явным указанием архитектуры для KN-2410:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/council-estate/xkeen-panel-mips/main/install.sh | sh -s -- mips
+```
+
+> - Если GitHub напрямую недоступен или тормозит, установщик автоматически скачает файлы через зеркала (`gh-proxy.com`, `ghfast.top`).
+> - Целостность бинарника проверяется по файлу `SHA256SUMS` из релиза, а перед заменой выполняется пробный запуск (`-version`).
+> - Существующий `/opt/etc/xkeen-panel/config.yaml` никогда не перезаписывается; предыдущая версия бинарника сохраняется в `/opt/sbin/xkeen-panel.bak`.
+> - При установке с `--with-xkeen` запускается неинтерактивный установщик `xkeen -i auto` с выключенным автозапуском — мастер настройки панели включит автозапуск сам после создания рабочего конфига.
+
+### Обновление и откат
+
+Новые релизы можно устанавливать прямо из веб-интерфейса (раздел **Настройки → Обновления**). После обновления из UI работает встроенный сторож: если новая версия не поднялась и не подтвердила готовность за 45 секунд, сторож автоматически вернёт предыдущую версию из `/opt/sbin/xkeen-panel.prev`.
+
+Если нужно откатиться вручную по SSH:
+
+```sh
+# Откат после обновления через веб-панель (.prev)
+/opt/etc/init.d/S99xkeen-panel stop
+cp /opt/sbin/xkeen-panel.prev /opt/sbin/xkeen-panel
+/opt/etc/init.d/S99xkeen-panel start
+
+# Откат после обновления через install.sh (.bak)
+/opt/etc/init.d/S99xkeen-panel stop
+cp /opt/sbin/xkeen-panel.bak /opt/sbin/xkeen-panel
+/opt/etc/init.d/S99xkeen-panel start
+```
+
+---
+
+## Управление сервисом
+
+```sh
+# Запуск / остановка / перезапуск
 /opt/etc/init.d/S99xkeen-panel start
 /opt/etc/init.d/S99xkeen-panel stop
 /opt/etc/init.d/S99xkeen-panel restart
 
-# Logs
+# Просмотр логов в реальном времени
 tail -f /opt/var/log/xkeen-panel.log
 ```
 
-## Configuration
+---
 
-File: `/opt/etc/xkeen-panel/config.yaml`
+## Конфигурация
 
-| Parameter | Default | Description |
-|-----------|---------|-------------|
-| `port` | `3000` | Web panel port |
-| `data_dir` | `/opt/etc/xkeen-panel/data` | Data directory |
-| `xkeen_path` | `/opt/sbin/xkeen` | Path to XKeen binary |
-| `outbounds_file` | `/opt/etc/xray/configs/04_outbounds.json` | Xray outbounds config |
-| `xray_config_dir` | auto | Xray config directory |
-| `routing_file` | auto | Routing config; auto-detected among the config files |
+Файл конфигурации: `/opt/etc/xkeen-panel/config.yaml`
+
+| Параметр | По умолчанию | Описание |
+|----------|--------------|----------|
+| `port` | `3000` | Порт веб-панели |
+| `data_dir` | `/opt/etc/xkeen-panel/data` | Директория с данными (`user.json`, `subscription.json`, `routing.json`, `settings.json`, `sites.json`) |
+| `xkeen_path` | `/opt/sbin/xkeen` | Путь к бинарнику XKeen |
+| `outbounds_file` | `/opt/etc/xray/configs/04_outbounds.json` | Конфиг outbounds Xray |
+| `xray_config_dir` | auto | Директория конфигов Xray |
+| `routing_file` | auto | Конфиг маршрутизации (определяется автоматически, обычно `05_routing.json`) |
 | `mihomo_config` | auto | `/opt/etc/mihomo/config.yaml` |
 | `xkeen_json` | auto | `/opt/etc/xkeen/xkeen.json` |
-| `xray_api_addr` | `127.0.0.1:10085` | Xray gRPC API, used to pin a node |
-| `probe_addr` | `127.0.0.1:10086` | Local socks inbound the panel checks the proxy through |
-| `check_interval` | `120` | Watchdog check interval (seconds) |
-| `check_url` | `https://www.google.com` | URL for connection check |
-| `max_fails` | `3` | Consecutive failures before server switch |
-| `auto_switch_avoid_countries` | `[RU, BY]` | Countries the pool and automatic switching skip |
-| `subscription_refresh_interval` | `1800` | Subscription refresh period (seconds), `0` = off |
+| `xray_api_addr` | `127.0.0.1:10085` | Xray gRPC API (для закрепления узла и диагностики) |
+| `probe_addr` | `127.0.0.1:10086` | Локальный SOCKS-inbound для проверки прокси |
+| `check_interval` | `120` | Интервал проверки watchdog (в секундах) |
+| `check_url` | `https://www.google.com` | URL для проверки соединения |
+| `max_fails` | `3` | Количество подряд неудачных проверок до переключения сервера |
+| `auto_switch_avoid_countries` | `[RU, BY]` | Страны, которые исключаются из пула и автопереключения |
+| `subscription_refresh_interval` | `1800` | Период обновления подписок (в секундах, `0` = выкл.) |
+| `auto_update_hour` | `4` | Час (по времени роутера) для автообновления панели |
+| `pool_max_nodes` | `10` | Максимальное количество серверов в балансировщике пула |
 
-Paths left empty are detected on startup, so an install that moved its configs
-only needs the ones that differ. Avoided countries and the refresh period can
-also be changed in the panel; those choices are stored in `data/settings.json`
-and take precedence, so `config.yaml` is never rewritten.
+Незаполненные пути определяются автоматически при старте. Изменения, сделанные через веб-интерфейс (исключаемые страны, интервал обновления подписок, автообновление, маршруты), сохраняются в `data/*.json` и имеют приоритет, поэтому ваш `config.yaml` не перезаписывается.
 
-## How the panel edits your config
+---
 
-- **A fresh install is configured from scratch.** When Xray has no proxy
-  outbound at all, adding a subscription writes a pool, `direct`/`block`
-  outbounds with `sockopt.mark` 255, and routing that sends Russian domains,
-  Russian IPs and local networks direct and everything else through the pool.
-- **The outbound shape is preserved.** Xray accepts both `settings.vnext[]` and
-  the newer flat `settings.{address,port,id}`; whichever your config uses is
-  kept, and so is `raw` as the spelling of the `tcp` transport.
-- **`streamSettings.sockopt` survives.** XKeen checks `sockopt.mark` on every
-  real outbound to proxy the router's own traffic, so the panel merges its
-  changes over the existing outbound instead of replacing it.
-- **Checks have their own inbound.** The panel adds `00_panel_probe.json` (a
-  socks inbound on `probe_addr`) and one rule at the top of the routing file
-  sending it where client traffic goes.
-- **Sites have their own outbounds.** Each site's server is a copy in
-  `04_sites.json` (`siteN-1`, or `siteN-pin` when locked; every candidate as
-  `siteN-1`, `siteN-2`… only while none passes the check), with rules placed
-  above everything but the probe rules. Each site also gets a probe rule, so
-  the panel checks its server along the path client traffic takes.
-- **A lock adds a netfilter hook.** `/opt/etc/ndm/netfilter.d/99-xkeen-panel-lock.sh`
-  rejects forwarded traffic to a locked site's IP ranges. Traffic XKeen
-  intercepts never reaches `FORWARD`, so it only bites when XKeen is not
-  intercepting — during a restart. It is removed with the last lock.
-- **Comments are read, not written.** Xray configs legally carry `//` and
-  `/* */`; the panel parses through them, but a file it writes comes back
-  without them. The previous content is always kept as `.bak` next to the file.
-- **Every write is validated.** After writing, `xkeen -xtest` (or `-mtest`) runs
-  the core's own parser; a rejected config is restored from the backup and the
-  error is shown instead of restarting into a broken state.
+## Как панель работает с конфигами Xray
 
-## Building from source
+- **Чистая установка настраивается с нуля.** Если в Xray ещё нет прокси-outbound, добавление подписки создаёт пул, `direct`/`block` outbounds с `sockopt.mark: 255` и базовую маршрутизацию (локальные сети и RU-трафик напрямую, остальное через пул).
+- **Формат outbound и `sockopt` сохраняются.** Поддерживаются как `settings.vnext[]`, так и плоский формат `settings.{address,port,id}`, сохраняется транспорт `raw`/`tcp` и `streamSettings.sockopt` (важно для проксирования трафика самого роутера в XKeen).
+- **Свой inbound для проверок.** Панель создаёт `00_panel_probe.json` (локальный SOCKS на `probe_addr`) и правило вверху маршрутизации, чтобы проверки шли точно по тому же пути, что и клиентский трафик.
+- **Порядок правил в `05_routing.json`:**
+  1. Пробы панели (`panel-probe`) и правила вкладки **«Сайты»** (с outbounds в `04_sites.json`).
+  2. Правило локальных сетей (`10.0.0.0/8`, `192.168.0.0/16` и др. → `direct`), чтобы пользовательские правила никогда не сломали доступ к роутеру и локальной сети.
+  3. Правило **Block QUIC** (`panel-route-block-quic`, если включён тумблер) и пользовательские правила вкладки **«Маршруты»** (`panel-route-direct-*`, `panel-route-proxy-*`, `panel-route-block-*`) в выбранном вами порядке приоритета.
+  4. Базовые правила маршрутизации (RU/BY, геобазы и правило по умолчанию).
+- **Kill switch для залоченных сайтов.** При блокировке сайта на одном IP создаётся `/opt/etc/ndm/netfilter.d/99-xkeen-panel-lock.sh`, который режет форвардинг к диапазонам сайта во время рестарта XKeen и автоматически удаляется при снятии последнего lock.
+- **Бэкапы и валидация.** Перед каждой записью создаётся `.bak`-копия файла, после чего запускается `xkeen -xtest` (или `-mtest`). Если ядро отклонило конфиг, изменения откатываются автоматически, а ошибка показывается в интерфейсе. (Комментарии `//` и `/* */` при чтении поддерживаются, но при перезаписи файла не сохраняются.)
+
+---
+
+## Сборка из исходников
 
 ```sh
-# Requirements
-go 1.25+
-node 20+
+# Требования
+# - Go 1.25+ (в CI используется версия из go.mod)
+# - Node.js 20+
 
-# Build for all architectures
+# Собрать для всех архитектур сразу
 make build-all
 
-# Or specific target
-make build-arm64   # Keenetic Giga/Ultra/Peak
-make build-mipsel  # Keenetic older little-endian MIPS models
-make build-mips    # Keenetic Giga SE (KN-2410) and other big-endian MIPS models
+# Или под конкретную архитектуру
+make build-arm64   # Keenetic Giga / Ultra / Peak (aarch64)
+make build-mipsel  # Keenetic little-endian MIPS (mipsel)
+make build-mips    # Keenetic Giga SE KN-2410 и др. big-endian MIPS (mips, softfloat)
 
-# Output: build/xkeen-panel-{aarch64,mipsel,mips}
+# Результат: build/xkeen-panel-{aarch64,mipsel,mips}
 ```
 
-## Stack
+## Стек
 
 - **Backend:** Go, chi router, JWT, TOTP, WebAuthn, SSE
-- **Frontend:** React 19, Vite, Tailwind CSS 4, TanStack Query
-- Frontend is embedded into the binary via `go:embed`
+- **Frontend:** React 19, Vite, Tailwind CSS 4, TanStack Query (встроен в бинарник через `go:embed`)
+
+## Благодарности
+
+- [Dearonski/xkeen-panel](https://github.com/Dearonski/xkeen-panel) — оригинальный проект, на базе которого сделан этот форк.
+- [jameszeroX/XKeen](https://github.com/jameszeroX/XKeen) — сам XKeen для роутеров Keenetic.

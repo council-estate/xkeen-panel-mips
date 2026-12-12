@@ -154,6 +154,9 @@ export function AppShell() {
                 <p className='px-3 pt-2 text-xs text-label-tertiary'>
                     Панель {s?.panel_version ?? '—'}
                     {s?.xkeen_version && ` · XKeen ${s.xkeen_version}`}
+                    <span className='block text-[11px] opacity-80'>
+                        council_estate&apos;s fork
+                    </span>
                 </p>
             </Glass>
 

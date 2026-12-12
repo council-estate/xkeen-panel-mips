@@ -135,7 +135,7 @@ export function Sheet({
                             : 'none',
                 }}
                 className={cn(
-                    'relative flex max-h-[92dvh] w-full flex-col overflow-y-auto rounded-t-[26px] border-t border-white/10 bg-[#0d0c22] pb-[max(24px,env(safe-area-inset-bottom))] shadow-[0_-8px_40px_rgb(0_0_0/0.5)] fill-mode-forwards lg:max-w-lg lg:rounded-[26px] lg:pb-6',
+                    'relative flex max-h-[92dvh] w-full flex-col overflow-y-auto rounded-t-[26px] border-t border-white/10 bg-[var(--sheet-bg)] pb-[max(24px,env(safe-area-inset-bottom))] shadow-[0_-8px_40px_rgb(0_0_0/0.5)] fill-mode-forwards lg:max-w-lg lg:rounded-[26px] lg:pb-6',
                     entering &&
                         'motion-safe:animate-in motion-safe:slide-in-from-bottom motion-safe:duration-300 lg:motion-safe:slide-in-from-bottom-0 lg:motion-safe:fade-in lg:motion-safe:zoom-in-95 lg:motion-safe:duration-200',
                     exiting &&

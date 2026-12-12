@@ -153,10 +153,17 @@ export type CustomRouting = {
     block: RoutingGroup
 }
 
+export type RoutingBackupInfo = {
+    saved_at: string
+    rule_count: number
+    block_quic: boolean
+}
+
 export type RoutingResponse = {
     unavailable: string
     routing: CustomRouting
     geo_files: string[]
+    backup?: RoutingBackupInfo | null
 }
 
 export type PoolSyncResult = {

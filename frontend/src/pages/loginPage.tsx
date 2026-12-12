@@ -58,7 +58,7 @@ export function LoginPage() {
                     <CardHeader className='text-center'>
                         <CardTitle className='text-2xl'>XKeen</CardTitle>
                         <CardDescription>
-                            Вход в панель управления
+                            Вход в панель управления · council_estate&apos;s fork
                         </CardDescription>
                     </CardHeader>
                     <CardContent>

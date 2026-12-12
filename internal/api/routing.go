@@ -42,6 +42,7 @@ func (h *RoutingHandler) HandleGet(w http.ResponseWriter, r *http.Request) {
 		"unavailable": h.unavailable(),
 		"routing":     h.store.Get(),
 		"geo_files":   xkeen.GeoDatFiles(rt),
+		"backup":      h.store.BackupInfo(),
 	})
 }
 
@@ -91,5 +92,56 @@ func (h *RoutingHandler) HandlePut(w http.ResponseWriter, r *http.Request) {
 		"success":    true,
 		"restarting": changed,
 		"routing":    norm,
+		"backup":     h.store.BackupInfo(),
+	})
+}
+
+// HandleRollback — POST /api/routing/rollback
+func (h *RoutingHandler) HandleRollback(w http.ResponseWriter, r *http.Request) {
+	if reason := h.unavailable(); reason != "" {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": reason})
+		return
+	}
+
+	backup, ok := h.store.Backup()
+	if !ok {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "резервная копия маршрутов не найдена"})
+		return
+	}
+
+	norm, err := xkeen.NormalizeCustomRouting(backup.Routing)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+
+	rt := h.detector.Runtime()
+	top := h.detector.Topology()
+	changed, err := xkeen.ApplyCustomRouting(rt, top, norm)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+
+	if err := h.store.Set(norm); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+
+	if changed {
+		h.detector.InvalidateTopology()
+		if h.logf != nil {
+			h.logf("[ROUTING] Откат к резервной копии от %s — перезапускаю ядро", backup.SavedAt.Format("2006-01-02 15:04:05"))
+		}
+		if h.restart != nil {
+			go h.restart()
+		}
+	}
+
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"success":    true,
+		"restarting": changed,
+		"routing":    norm,
+		"backup":     h.store.BackupInfo(),
 	})
 }
