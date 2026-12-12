@@ -143,3 +143,19 @@ func TestSourceServersBySubscription(t *testing.T) {
 		t.Errorf("picked %+v, want only Liberty-FI", got)
 	}
 }
+
+func TestValidateSubscriptionURL(t *testing.T) {
+	for _, bad := range []string{
+		"file:///etc/passwd",
+		"ftp://example.com/sub",
+		"http://127.0.0.1:79/rci/show/version",
+		"http://localhost:79/rci/ip/policy",
+	} {
+		if err := validateSubscriptionURL(bad); err == nil {
+			t.Errorf("validateSubscriptionURL(%q) = nil, want error", bad)
+		}
+	}
+	if err := validateSubscriptionURL("https://sub.example.com/path"); err != nil {
+		t.Errorf("valid https URL rejected: %v", err)
+	}
+}

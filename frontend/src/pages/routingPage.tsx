@@ -11,7 +11,7 @@ import {
     IconWorld,
     IconX,
 } from '@tabler/icons-react'
-import { Group, IconTile, PageTitle, Row } from '@/components/ios'
+import { Group, IconTile, PageTitle, Row, Switch } from '@/components/ios'
 import { useRouting } from '@/hooks/usePanelData'
 import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
@@ -81,6 +81,7 @@ const ACTION_META: Record<
 
 const DEFAULT_ROUTING: CustomRouting = {
     order: ['block', 'direct', 'proxy'],
+    block_quic: false,
     direct: { domains: [], ips: [] },
     proxy: { domains: [], ips: [] },
     block: { domains: [], ips: [] },
@@ -89,6 +90,7 @@ const DEFAULT_ROUTING: CustomRouting = {
 function cloneRouting(r: CustomRouting): CustomRouting {
     return {
         order: [...r.order],
+        block_quic: !!r.block_quic,
         direct: {
             domains: [...(r.direct?.domains ?? [])],
             ips: [...(r.direct?.ips ?? [])],
@@ -220,7 +222,10 @@ export function RoutingPage() {
 
     const dirty = useMemo(() => {
         if (!serverRouting) return false
-        return JSON.stringify(draft) !== JSON.stringify(serverRouting)
+        return (
+            JSON.stringify(cloneRouting(draft)) !==
+            JSON.stringify(cloneRouting(serverRouting))
+        )
     }, [draft, serverRouting])
 
     const save = useMutation({
@@ -372,6 +377,34 @@ export function RoutingPage() {
                 </Group>
             ) : (
                 <>
+                    <Group footer='Блокирует UDP/443 (HTTP/3 · QUIC), чтобы браузеры ходили по обычному TCP/TLS — так Xray надёжнее определяет домены (SNI), правила Direct/Proxy/Block не обходятся, а YouTube и Cloudflare реже тупят через VPN.'>
+                        <Row
+                            icon={
+                                <IconTile color='#ff9f0a'>
+                                    <IconBan
+                                        className='size-[17px]'
+                                        stroke={2.2}
+                                    />
+                                </IconTile>
+                            }
+                            label='Отключить весь трафик QUIC'
+                            hint='UDP порт 443 → block'
+                            trailing={
+                                <Switch
+                                    checked={!!draft.block_quic}
+                                    onChange={next => {
+                                        setError('')
+                                        setDraft(prev => ({
+                                            ...prev,
+                                            block_quic: next,
+                                        }))
+                                    }}
+                                    label='Отключить весь трафик QUIC'
+                                />
+                            }
+                        />
+                    </Group>
+
                     <Group
                         title='Порядок применения правил'
                         footer='Xray проверяет правила сверху вниз до первого совпадения. Все три блока стоят выше базовых правил RU/BY (локальные сети роутера всегда напрямую, а вкладка «Сайты» выше).'

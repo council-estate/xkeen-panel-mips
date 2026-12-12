@@ -86,10 +86,11 @@ func TestApplyCustomRoutingOrderAndPlacement(t *testing.T) {
 	}
 
 	cfg := CustomRouting{
-		Order:  []string{"proxy", "block", "direct"},
-		Proxy:  RoutingGroup{Domains: []string{"domain:special.ru"}},
-		Block:  RoutingGroup{Domains: []string{"regexp:^ads\\."}},
-		Direct: RoutingGroup{IPs: []string{"1.2.3.4"}},
+		Order:     []string{"proxy", "block", "direct"},
+		BlockQUIC: true,
+		Proxy:     RoutingGroup{Domains: []string{"domain:special.ru"}},
+		Block:     RoutingGroup{Domains: []string{"regexp:^ads\\."}},
+		Direct:    RoutingGroup{IPs: []string{"1.2.3.4"}},
 	}
 
 	if changed := applyCustomRoutingToDoc(doc, cfg, "balancerTag", "proxy"); !changed {
@@ -100,9 +101,9 @@ func TestApplyCustomRoutingOrderAndPlacement(t *testing.T) {
 	}
 
 	rules := asSlice(doc.routing["rules"])
-	// 5 existing rules + 3 custom rules = 8
-	if len(rules) != 8 {
-		t.Fatalf("rules count = %d, want 8", len(rules))
+	// 5 existing rules + 1 QUIC rule + 3 custom rules = 9
+	if len(rules) != 9 {
+		t.Fatalf("rules count = %d, want 9", len(rules))
 	}
 
 	// First 3 rules must stay: probe, site1-pin, LAN direct
@@ -116,25 +117,31 @@ func TestApplyCustomRoutingOrderAndPlacement(t *testing.T) {
 		t.Errorf("rule[2] should be LAN direct: %+v", rules[2])
 	}
 
+	// Rule 3 must be BlockQUIC (UDP/443 -> block)
+	qr := rules[3].(map[string]interface{})
+	if qr["ruleTag"] != "panel-route-block-quic" || qr["network"] != "udp" || qr["port"] != "443" || qr["outboundTag"] != "block" {
+		t.Errorf("rule[3] should be block-quic: %+v", qr)
+	}
+
 	// Next 3 rules must match Order: proxy, block, direct (above domain:ru!)
 	wantTags := []string{"panel-route-proxy-domain", "panel-route-block-domain", "panel-route-direct-ip"}
 	for i, want := range wantTags {
-		r := rules[3+i].(map[string]interface{})
+		r := rules[4+i].(map[string]interface{})
 		if r["ruleTag"] != want {
-			t.Errorf("rule[%d].ruleTag = %v, want %s", 3+i, r["ruleTag"], want)
+			t.Errorf("rule[%d].ruleTag = %v, want %s", 4+i, r["ruleTag"], want)
 		}
 		if len(stringsOf(r["inboundTag"])) != 2 {
-			t.Errorf("rule[%d] did not inherit inboundTag: %+v", 3+i, r)
+			t.Errorf("rule[%d] did not inherit inboundTag: %+v", 4+i, r)
 		}
 	}
-	if rules[3].(map[string]interface{})["balancerTag"] != "proxy" {
-		t.Errorf("proxy custom rule target = %+v, want balancerTag=proxy", rules[3])
+	if rules[4].(map[string]interface{})["balancerTag"] != "proxy" {
+		t.Errorf("proxy custom rule target = %+v, want balancerTag=proxy", rules[4])
 	}
-	if rules[4].(map[string]interface{})["outboundTag"] != "block" {
-		t.Errorf("block custom rule target = %+v, want outboundTag=block", rules[4])
+	if rules[5].(map[string]interface{})["outboundTag"] != "block" {
+		t.Errorf("block custom rule target = %+v, want outboundTag=block", rules[5])
 	}
-	if rules[5].(map[string]interface{})["outboundTag"] != "direct" {
-		t.Errorf("direct custom rule target = %+v, want outboundTag=direct", rules[5])
+	if rules[6].(map[string]interface{})["outboundTag"] != "direct" {
+		t.Errorf("direct custom rule target = %+v, want outboundTag=direct", rules[6])
 	}
 
 	// Clearing all custom rules leaves the original 5 rules intact
@@ -153,10 +160,11 @@ func TestRoutingStoreRoundtrip(t *testing.T) {
 		t.Fatalf("initial Load: %v", err)
 	}
 	want := CustomRouting{
-		Order:  []string{"direct", "proxy", "block"},
-		Direct: RoutingGroup{Domains: []string{"domain:bank.ru"}, IPs: []string{"1.2.3.4"}},
-		Proxy:  RoutingGroup{Domains: []string{"domain:openai.com"}, IPs: []string{}},
-		Block:  RoutingGroup{Domains: []string{"regexp:^ads\\."}, IPs: []string{}},
+		Order:     []string{"direct", "proxy", "block"},
+		BlockQUIC: true,
+		Direct:    RoutingGroup{Domains: []string{"domain:bank.ru"}, IPs: []string{"1.2.3.4"}},
+		Proxy:     RoutingGroup{Domains: []string{"domain:openai.com"}, IPs: []string{}},
+		Block:     RoutingGroup{Domains: []string{"regexp:^ads\\."}, IPs: []string{}},
 	}
 	if err := store.Set(want); err != nil {
 		t.Fatalf("Set: %v", err)
@@ -167,7 +175,7 @@ func TestRoutingStoreRoundtrip(t *testing.T) {
 		t.Fatalf("reload Load: %v", err)
 	}
 	got := reloaded.Get()
-	if len(got.Order) != 3 || got.Order[0] != "direct" || len(got.Direct.Domains) != 1 || got.Direct.Domains[0] != "domain:bank.ru" {
+	if !got.BlockQUIC || len(got.Order) != 3 || got.Order[0] != "direct" || len(got.Direct.Domains) != 1 || got.Direct.Domains[0] != "domain:bank.ru" {
 		t.Errorf("reloaded = %+v, want %+v", got, want)
 	}
 }

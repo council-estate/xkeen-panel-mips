@@ -20,6 +20,10 @@ const (
 	customRouteTagPrefix = "panel-route-"
 )
 
+// routingFileMu serializes read-modify-write updates to Xray's routing config
+// across Sites, CustomRouting, EnsureProbeRoute, and Pool mode switches.
+var routingFileMu sync.Mutex
+
 var defaultRouteOrder = []string{RouteBlock, RouteDirect, RouteProxy}
 
 // RoutingGroup holds domain and IP/CIDR matchers for one routing target (direct, proxy, or block).
@@ -31,10 +35,11 @@ type RoutingGroup struct {
 // CustomRouting is the user-managed routing configuration persisted in data/routing.json
 // and rendered into Xray's 05_routing.json in the exact Order specified.
 type CustomRouting struct {
-	Order  []string     `json:"order"`
-	Direct RoutingGroup `json:"direct"`
-	Proxy  RoutingGroup `json:"proxy"`
-	Block  RoutingGroup `json:"block"`
+	Order     []string     `json:"order"`
+	BlockQUIC bool         `json:"block_quic"`
+	Direct    RoutingGroup `json:"direct"`
+	Proxy     RoutingGroup `json:"proxy"`
+	Block     RoutingGroup `json:"block"`
 }
 
 func DefaultCustomRouting() CustomRouting {
@@ -127,7 +132,8 @@ func (s *RoutingStore) Set(cfg CustomRouting) error {
 
 func cloneCustomRouting(c CustomRouting) CustomRouting {
 	return CustomRouting{
-		Order: append([]string(nil), c.Order...),
+		Order:     append([]string(nil), c.Order...),
+		BlockQUIC: c.BlockQUIC,
 		Direct: RoutingGroup{
 			Domains: append([]string(nil), c.Direct.Domains...),
 			IPs:     append([]string(nil), c.Direct.IPs...),
@@ -165,7 +171,8 @@ func normalizeRouteOrder(order []string) []string {
 // NormalizeCustomRouting validates and normalizes order, domains, and IPs.
 func NormalizeCustomRouting(in CustomRouting) (CustomRouting, error) {
 	out := CustomRouting{
-		Order: normalizeRouteOrder(in.Order),
+		Order:     normalizeRouteOrder(in.Order),
+		BlockQUIC: in.BlockQUIC,
 	}
 	var err error
 	if out.Direct, err = normalizeGroup(in.Direct, "direct"); err != nil {
@@ -363,6 +370,9 @@ func ApplyCustomRouting(rt Runtime, top Topology, cfg CustomRouting) (changed bo
 		return false, fmt.Errorf("в конфиге Xray нет прокси-outbound — сначала добавьте подписку")
 	}
 
+	routingFileMu.Lock()
+	defer routingFileMu.Unlock()
+
 	doc, err := findRoutingDoc(rt, ruleTargets(targetKey, targetVal))
 	if err != nil {
 		return false, err
@@ -385,32 +395,39 @@ func applyCustomRoutingToDoc(doc *routingDoc, cfg CustomRouting, proxyKey, proxy
 
 	inboundTags := clientInbounds(routing, proxyKey, proxyTarget)
 
-	var head, tail []interface{}
-	inHead := true
+	// Strip previous panel-route-* rules first
+	var remaining []interface{}
 	for _, raw := range asSlice(routing["rules"]) {
+		if rule, ok := raw.(map[string]interface{}); ok && isCustomRoutingRule(rule) {
+			continue
+		}
+		remaining = append(remaining, raw)
+	}
+
+	// Insert right after probe, site, force-proxy, and any LAN-direct rule so custom
+	// rules can never accidentally override LAN/router access even if a manual rule
+	// sits between siteRules and directNetworks.
+	insertAt := 0
+	for i, raw := range remaining {
 		rule, ok := raw.(map[string]interface{})
 		if !ok {
-			inHead = false
-			tail = append(tail, raw)
 			continue
 		}
-		if isCustomRoutingRule(rule) {
+		if isLocalDirectRule(rule) {
+			insertAt = i + 1
 			continue
 		}
-		if inHead && (isProbeRule(rule) || isSiteRule(rule) || isForceProxyRule(rule) || isLocalDirectRule(rule)) {
-			head = append(head, raw)
-			continue
+		if i == insertAt && (isProbeRule(rule) || isSiteRule(rule) || isForceProxyRule(rule)) {
+			insertAt = i + 1
 		}
-		inHead = false
-		tail = append(tail, raw)
 	}
 
 	custom := buildCustomRules(cfg, inboundTags, proxyKey, proxyTarget)
 
-	rules := make([]interface{}, 0, len(head)+len(custom)+len(tail))
-	rules = append(rules, head...)
+	rules := make([]interface{}, 0, len(remaining)+len(custom))
+	rules = append(rules, remaining[:insertAt]...)
 	rules = append(rules, custom...)
-	rules = append(rules, tail...)
+	rules = append(rules, remaining[insertAt:]...)
 	routing["rules"] = rules
 	doc.config["routing"] = routing
 
@@ -481,6 +498,22 @@ func buildCustomRules(cfg CustomRouting, inboundTags []interface{}, proxyKey, pr
 			r[proxyKey] = proxyTarget
 		}
 		return r
+	}
+
+	if cfg.BlockQUIC {
+		quicRule := map[string]interface{}{
+			"type":        "field",
+			"ruleTag":     customRouteTagPrefix + "block-quic",
+			"network":     "udp",
+			"port":        "443",
+			"outboundTag": "block",
+		}
+		if len(inboundTags) > 0 {
+			copied := make([]interface{}, len(inboundTags))
+			copy(copied, inboundTags)
+			quicRule["inboundTag"] = copied
+		}
+		out = append(out, quicRule)
 	}
 
 	for _, action := range order {

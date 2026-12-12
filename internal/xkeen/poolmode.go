@@ -64,6 +64,9 @@ func EnablePool(rt Runtime, outboundsPath string, servers []models.Server, opts 
 		return state, err
 	}
 
+	routingFileMu.Lock()
+	defer routingFileMu.Unlock()
+
 	proxyTags := proxyOutboundTags(outbounds)
 	doc, err := findRoutingDoc(rt, ruleTargetsOutbound(proxyTags))
 	if err != nil {
@@ -155,6 +158,9 @@ func DisablePool(rt Runtime, outboundsPath string, server *models.Server, state 
 	_, template := findProxyOutbound(outbounds)
 	single := mergeOutbound(template, buildOutboundFromURI(params, tag, detectOutboundFormat(template)))
 	config["outbounds"] = append([]interface{}{single}, serviceOutbounds(outbounds)...)
+
+	routingFileMu.Lock()
+	defer routingFileMu.Unlock()
 
 	doc, err := findRoutingDoc(rt, ruleTargetsBalancer(balancerTag))
 	if err != nil {

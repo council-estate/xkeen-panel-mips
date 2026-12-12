@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"net"
 	"net/http"
 	"strings"
 	"xkeen-panel/internal/auth"
@@ -140,14 +141,23 @@ func (h *AuthHandler) HandleLogin(w http.ResponseWriter, r *http.Request) {
 // clientIP identifies a client for rate limiting. X-Forwarded-For is honoured
 // ONLY with trust_proxy_headers — it is trivially spoofed on the direct socket —
 // and the rightmost hop is taken, the one the trusted proxy appended.
+// Ephemeral TCP ports are stripped from RemoteAddr so opening a new connection
+// cannot bypass per-IP rate limiting.
 func clientIP(r *http.Request, trustProxy bool) string {
 	if trustProxy {
 		if forwarded := r.Header.Get("X-Forwarded-For"); forwarded != "" {
 			parts := strings.Split(forwarded, ",")
-			return strings.TrimSpace(parts[len(parts)-1])
+			return stripHostPort(strings.TrimSpace(parts[len(parts)-1]))
 		}
 	}
-	return r.RemoteAddr
+	return stripHostPort(r.RemoteAddr)
+}
+
+func stripHostPort(addr string) string {
+	if host, _, err := net.SplitHostPort(addr); err == nil {
+		return host
+	}
+	return strings.TrimSpace(addr)
 }
 
 func writeJSON(w http.ResponseWriter, status int, data interface{}) {

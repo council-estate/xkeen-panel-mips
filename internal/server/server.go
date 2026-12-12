@@ -65,8 +65,9 @@ func (s *Server) Handler() http.Handler {
 	r := chi.NewRouter()
 
 	// Middleware
-	r.Use(middleware.Logger)
+	r.Use(sanitizedLogger)
 	r.Use(middleware.Recoverer)
+	r.Use(api.SecurityHeadersMiddleware)
 
 	// Login rate limiter: 5 attempts per minute
 	rateLimiter := api.NewRateLimiter(5, time.Minute)
@@ -87,25 +88,27 @@ func (s *Server) Handler() http.Handler {
 	r.Route("/api", func(r chi.Router) {
 		// Authentication, no JWT required
 		r.Route("/auth", func(r chi.Router) {
+			r.Use(api.MaxBytesMiddleware(64 << 10))
 			r.Get("/status", authHandler.HandleAuthStatus)
-			r.Post("/setup", authHandler.HandleSetup)
-			r.Post("/setup/confirm", authHandler.HandleSetupConfirm)
+			r.With(api.RateLimitMiddleware(rateLimiter, s.config.TrustProxyHeaders)).Post("/setup", authHandler.HandleSetup)
+			r.With(api.RateLimitMiddleware(rateLimiter, s.config.TrustProxyHeaders)).Post("/setup/confirm", authHandler.HandleSetupConfirm)
 			r.With(api.RateLimitMiddleware(rateLimiter, s.config.TrustProxyHeaders)).Post("/login", authHandler.HandleLogin)
 			r.With(api.RateLimitMiddleware(rateLimiter, s.config.TrustProxyHeaders)).Post("/login/passkey/begin", webAuthnHandler.HandleLoginBegin)
 			r.With(api.RateLimitMiddleware(rateLimiter, s.config.TrustProxyHeaders)).Post("/login/passkey/finish", webAuthnHandler.HandleLoginFinish)
 		})
 
-		// SSE routes: JWT required, no timeout
+		// SSE routes: JWT required (query param allowed for EventSource), no timeout
 		r.Group(func(r chi.Router) {
-			r.Use(api.AuthMiddleware(s.userManager))
+			r.Use(api.SSEAuthMiddleware(s.userManager))
 
 			r.Get("/events", sse.HandleEvents(s.eventBus, s.watchdog))
 			r.Get("/servers/check", sse.HandleStreamLatency(s.subscription, s.config.ProbeConcurrency, time.Duration(s.config.ProbeTimeoutMs)*time.Millisecond))
 		})
 
-		// Protected REST routes: JWT and a timeout
+		// Protected REST routes: JWT in Authorization header, body cap, and timeout
 		r.Group(func(r chi.Router) {
 			r.Use(api.AuthMiddleware(s.userManager))
+			r.Use(api.MaxBytesMiddleware(2 << 20))
 			r.Use(middleware.Timeout(30 * time.Second))
 
 			r.Get("/status", handlers.HandleStatus)
@@ -233,4 +236,15 @@ func (s *Server) Start() error {
 	addr := fmt.Sprintf(":%d", s.config.Port)
 	log.Printf("Сервер запущен на %s", addr)
 	return http.ListenAndServe(addr, s.Handler())
+}
+
+// sanitizedLogger logs requests without query strings so SSE ?token=<jwt> never
+// lands in xkeen-panel.log.
+func sanitizedLogger(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		ww := middleware.NewWrapResponseWriter(w, r.ProtoMajor)
+		next.ServeHTTP(ww, r)
+		log.Printf("%s %s %d %s", r.Method, r.URL.Path, ww.Status(), time.Since(start).Round(time.Millisecond))
+	})
 }

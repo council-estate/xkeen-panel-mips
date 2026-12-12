@@ -13,14 +13,24 @@ type contextKey string
 
 const usernameKey contextKey = "username"
 
-// AuthMiddleware validates the JWT from the Authorization header.
+// AuthMiddleware validates the JWT from the Authorization header only.
 func AuthMiddleware(userManager *auth.UserManager) func(http.Handler) http.Handler {
+	return authMiddleware(userManager, false)
+}
+
+// SSEAuthMiddleware validates the JWT from Authorization or the ?token= query
+// parameter (EventSource cannot send custom headers).
+func SSEAuthMiddleware(userManager *auth.UserManager) func(http.Handler) http.Handler {
+	return authMiddleware(userManager, true)
+}
+
+func authMiddleware(userManager *auth.UserManager, allowQueryToken bool) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			header := r.Header.Get("Authorization")
 
-			// Fall back to the token query param: EventSource cannot send headers
-			if header == "" {
+			// Fall back to the token query param only on SSE routes
+			if header == "" && allowQueryToken {
 				if t := r.URL.Query().Get("token"); t != "" {
 					header = "Bearer " + t
 				}
@@ -71,6 +81,8 @@ func NewRateLimiter(maxAttempts int, window time.Duration) *RateLimiter {
 	}
 }
 
+const maxTrackedIPs = 1024
+
 // Allow reports whether a request from this IP may proceed.
 func (rl *RateLimiter) Allow(ip string) bool {
 	rl.mu.Lock()
@@ -79,6 +91,23 @@ func (rl *RateLimiter) Allow(ip string) bool {
 	now := time.Now()
 	cutoff := now.Add(-rl.window)
 
+	// Sweep stale entries if map grows large so memory stays bounded on routers
+	if len(rl.attempts) >= maxTrackedIPs {
+		for k, list := range rl.attempts {
+			kept := list[:0]
+			for _, t := range list {
+				if t.After(cutoff) {
+					kept = append(kept, t)
+				}
+			}
+			if len(kept) == 0 {
+				delete(rl.attempts, k)
+			} else {
+				rl.attempts[k] = kept
+			}
+		}
+	}
+
 	// Drop attempts outside the window
 	var recent []time.Time
 	for _, t := range rl.attempts[ip] {
@@ -86,13 +115,17 @@ func (rl *RateLimiter) Allow(ip string) bool {
 			recent = append(recent, t)
 		}
 	}
-	rl.attempts[ip] = recent
+	if len(recent) == 0 {
+		delete(rl.attempts, ip)
+	} else {
+		rl.attempts[ip] = recent
+	}
 
 	if len(recent) >= rl.maxAttempts {
 		return false
 	}
 
-	rl.attempts[ip] = append(rl.attempts[ip], now)
+	rl.attempts[ip] = append(recent, now)
 	return true
 }
 
@@ -103,7 +136,27 @@ func (rl *RateLimiter) Reset(ip string) {
 	delete(rl.attempts, ip)
 }
 
-// RateLimitMiddleware applies the rate limiter to a route.
+// SecurityHeadersMiddleware sets basic browser hardening headers on every response.
+func SecurityHeadersMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		next.ServeHTTP(w, r)
+	})
+}
+
+// MaxBytesMiddleware caps request body size so oversized payloads cannot OOM the router.
+func MaxBytesMiddleware(limit int64) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Body != nil {
+				r.Body = http.MaxBytesReader(w, r.Body, limit)
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
 func RateLimitMiddleware(limiter *RateLimiter, trustProxy bool) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

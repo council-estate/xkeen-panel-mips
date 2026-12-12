@@ -147,6 +147,7 @@ export type RoutingGroup = {
 
 export type CustomRouting = {
     order: RouteAction[]
+    block_quic?: boolean
     direct: RoutingGroup
     proxy: RoutingGroup
     block: RoutingGroup

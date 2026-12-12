@@ -63,7 +63,7 @@ func RefreshPool(rt Runtime, outboundsPath, apiAddr string, servers []models.Ser
 		return result, err
 	}
 
-	if err := SyncPool(rt, outboundsPath, wanted, state, PoolSelection{MaxNodes: len(wanted)}); err != nil {
+	if err := SyncPool(rt, outboundsPath, wanted, state, PoolSelection{MaxNodes: len(wanted), Members: sel.Members}); err != nil {
 		return result, err
 	}
 
@@ -125,6 +125,9 @@ func RefreshPool(rt Runtime, outboundsPath, apiAddr string, servers []models.Ser
 
 // updateObservatoryInterval keeps the probe interval in step with pool size.
 func updateObservatoryInterval(rt Runtime, selector string, nodes int) (bool, error) {
+	routingFileMu.Lock()
+	defer routingFileMu.Unlock()
+
 	doc, err := findRoutingDoc(rt, func(map[string]interface{}) bool { return false })
 	if err != nil {
 		return false, err

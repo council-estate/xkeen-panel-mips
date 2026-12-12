@@ -57,19 +57,19 @@ func TestClientIP(t *testing.T) {
 	req.RemoteAddr = "9.9.9.9:111"
 	req.Header.Set("X-Forwarded-For", "1.1.1.1, 2.2.2.2")
 
-	// Proxy not trusted: RemoteAddr wins and a spoofed XFF is ignored
-	if got := clientIP(req, false); got != "9.9.9.9:111" {
-		t.Errorf("trustProxy=false: got %q, want RemoteAddr", got)
+	// Proxy not trusted: RemoteAddr host wins (without port) and a spoofed XFF is ignored
+	if got := clientIP(req, false); got != "9.9.9.9" {
+		t.Errorf("trustProxy=false: got %q, want 9.9.9.9", got)
 	}
 	// Proxy trusted: the rightmost hop, the one the proxy appended
 	if got := clientIP(req, true); got != "2.2.2.2" {
 		t.Errorf("trustProxy=true: got %q, want rightmost XFF", got)
 	}
-	// Trusted but no XFF: RemoteAddr
+	// Trusted but no XFF: RemoteAddr host without port
 	req2 := httptest.NewRequest(http.MethodGet, "/", nil)
 	req2.RemoteAddr = "9.9.9.9:111"
-	if got := clientIP(req2, true); got != "9.9.9.9:111" {
-		t.Errorf("trustProxy=true without XFF: got %q", got)
+	if got := clientIP(req2, true); got != "9.9.9.9" {
+		t.Errorf("trustProxy=true without XFF: got %q, want 9.9.9.9", got)
 	}
 }
 
@@ -87,12 +87,13 @@ func TestRateLimitMiddleware(t *testing.T) {
 		t.Fatalf("first request: got %d, want 200", rec1.Code)
 	}
 
+	// Different ephemeral port from the same client IP must still be rate-limited
 	req2 := httptest.NewRequest(http.MethodGet, "/login", nil)
-	req2.RemoteAddr = "5.5.5.5:12345"
+	req2.RemoteAddr = "5.5.5.5:54321"
 	rec2 := httptest.NewRecorder()
 	handler.ServeHTTP(rec2, req2)
 	if rec2.Code != http.StatusTooManyRequests {
-		t.Fatalf("second request: got %d, want 429", rec2.Code)
+		t.Fatalf("second request (different port): got %d, want 429", rec2.Code)
 	}
 }
 
@@ -119,20 +120,25 @@ func TestAuthMiddleware(t *testing.T) {
 		t.Fatalf("GenerateToken: %v", err)
 	}
 
-	handler := AuthMiddleware(um)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	restHandler := AuthMiddleware(um)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	sseHandler := SSEAuthMiddleware(um)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	}))
 
 	tests := []struct {
 		name       string
+		handler    http.Handler
 		authHeader string
 		query      string
 		wantCode   int
 	}{
-		{"no token", "", "", http.StatusUnauthorized},
-		{"valid Bearer", "Bearer " + token, "", http.StatusOK},
-		{"token in query param", "", "?token=" + token, http.StatusOK},
-		{"invalid token", "Bearer garbage", "", http.StatusUnauthorized},
+		{"no token", restHandler, "", "", http.StatusUnauthorized},
+		{"valid Bearer", restHandler, "Bearer " + token, "", http.StatusOK},
+		{"REST rejects query token", restHandler, "", "?token=" + token, http.StatusUnauthorized},
+		{"SSE accepts query token", sseHandler, "", "?token=" + token, http.StatusOK},
+		{"invalid token", restHandler, "Bearer garbage", "", http.StatusUnauthorized},
 	}
 
 	for _, tt := range tests {
@@ -142,10 +148,23 @@ func TestAuthMiddleware(t *testing.T) {
 				req.Header.Set("Authorization", tt.authHeader)
 			}
 			rec := httptest.NewRecorder()
-			handler.ServeHTTP(rec, req)
+			tt.handler.ServeHTTP(rec, req)
 			if rec.Code != tt.wantCode {
 				t.Fatalf("got code %d, want %d", rec.Code, tt.wantCode)
 			}
 		})
+	}
+}
+
+func TestSecurityHeadersMiddleware(t *testing.T) {
+	h := SecurityHeadersMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	if rec.Header().Get("X-Frame-Options") != "DENY" ||
+		rec.Header().Get("X-Content-Type-Options") != "nosniff" ||
+		rec.Header().Get("Referrer-Policy") != "no-referrer" {
+		t.Fatalf("missing security headers: %+v", rec.Header())
 	}
 }

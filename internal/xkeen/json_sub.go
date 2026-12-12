@@ -242,8 +242,20 @@ func vlessOutboundToServer(ob map[string]interface{}, name string) (models.Serve
 				setIfNotEmpty(q, "path", strField(xs, "path"))
 				setIfNotEmpty(q, "host", strField(xs, "host"))
 				setIfNotEmpty(q, "mode", strField(xs, "mode"))
+				mergedExtra := map[string]interface{}{}
+				for k, v := range xs {
+					if k == "path" || k == "host" || k == "mode" || k == "extra" {
+						continue
+					}
+					mergedExtra[k] = v
+				}
 				if extra := mapOf(xs["extra"]); len(extra) > 0 {
-					if raw, err := json.Marshal(extra); err == nil {
+					for k, v := range extra {
+						mergedExtra[k] = v
+					}
+				}
+				if len(mergedExtra) > 0 {
+					if raw, err := json.Marshal(mergedExtra); err == nil {
 						q.Set("extra", string(raw))
 					}
 				}

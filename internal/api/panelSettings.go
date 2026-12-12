@@ -100,7 +100,35 @@ func (h *PanelSettingsHandler) HandlePut(w http.ResponseWriter, r *http.Request)
 	next := PanelSettings{AvoidCountries: countries, RefreshMinutes: req.RefreshMinutes}
 	data, err := json.MarshalIndent(next, "", "  ")
 	if err == nil {
-		err = os.WriteFile(panelSettingsPath(h.config.DataDir), data, 0600)
+		path := panelSettingsPath(h.config.DataDir)
+		if mkErr := os.MkdirAll(filepath.Dir(path), 0700); mkErr != nil {
+			err = mkErr
+		} else {
+			tmp, tErr := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".tmp-*")
+			if tErr != nil {
+				err = tErr
+			} else {
+				tmpName := tmp.Name()
+				if _, wErr := tmp.Write(data); wErr != nil {
+					tmp.Close()
+					os.Remove(tmpName)
+					err = wErr
+				} else if sErr := tmp.Sync(); sErr != nil {
+					tmp.Close()
+					os.Remove(tmpName)
+					err = sErr
+				} else if cErr := tmp.Close(); cErr != nil {
+					os.Remove(tmpName)
+					err = cErr
+				} else if chErr := os.Chmod(tmpName, 0600); chErr != nil {
+					os.Remove(tmpName)
+					err = chErr
+				} else if rErr := os.Rename(tmpName, path); rErr != nil {
+					os.Remove(tmpName)
+					err = rErr
+				}
+			}
+		}
 	}
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "не удалось сохранить настройки: " + err.Error()})

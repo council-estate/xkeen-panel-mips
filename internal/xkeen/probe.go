@@ -36,6 +36,9 @@ func EnsureProbeRoute(rt Runtime, probeAddr string, top Topology) (ready, change
 		return false, false, nil
 	}
 
+	routingFileMu.Lock()
+	defer routingFileMu.Unlock()
+
 	doc, err := findRoutingDoc(rt, ruleTargets(targetKey, target))
 	if err != nil {
 		return false, false, err

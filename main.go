@@ -272,8 +272,9 @@ func main() {
 	// HTTP server
 	srv := server.New(cfg, userManager, subManager, watchdog, detector, poolStore, sites, routingStore, geoMatcher, eventBus, upd, coreUpd, infraUpd, panelSettings, frontendFS)
 	httpServer := &http.Server{
-		Addr:    fmt.Sprintf(":%d", cfg.Port),
-		Handler: srv.Handler(),
+		Addr:              fmt.Sprintf(":%d", cfg.Port),
+		Handler:           srv.Handler(),
+		ReadHeaderTimeout: 10 * time.Second,
 		// SSE streams never go idle, so Shutdown would wait out its timeout unless cancelling ctx ends them
 		BaseContext: func(net.Listener) context.Context { return ctx },
 	}

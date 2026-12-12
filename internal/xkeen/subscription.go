@@ -71,7 +71,7 @@ func (sm *SubscriptionManager) saveLocked() error {
 		return err
 	}
 
-	return os.WriteFile(sm.filePath(), data, 0600)
+	return writeFileAtomic(sm.filePath(), data, 0600)
 }
 
 // ensureSubsLocked migrates a legacy single-URL SubscriptionData into a 1-item Subscriptions slice.
@@ -606,7 +606,7 @@ func (sm *SubscriptionManager) UpdateLatencies(checked []models.Server) {
 		return
 	}
 	if err := os.MkdirAll(sm.dataDir, 0700); err == nil {
-		os.WriteFile(sm.filePath(), data, 0600)
+		_ = writeFileAtomic(sm.filePath(), data, 0600)
 	}
 }
 
@@ -711,8 +711,39 @@ func (sm *SubscriptionManager) SelectNext() (*models.Server, error) {
 	return sm.SetActive(next)
 }
 
+const maxSubscriptionBytes = 16 << 20
+
+func validateSubscriptionURL(rawURL string) error {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return fmt.Errorf("некорректный URL подписки: %w", err)
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return fmt.Errorf("поддерживаются только http и https ссылки")
+	}
+	host := strings.ToLower(u.Hostname())
+	port := u.Port()
+	if (host == "127.0.0.1" || host == "localhost" || host == "::1") && port == "79" {
+		return fmt.Errorf("обращение к локальному API роутера запрещено")
+	}
+	return nil
+}
+
 func (sm *SubscriptionManager) downloadAndParse(rawURL string) ([]models.Server, string, error) {
-	client := &http.Client{Timeout: 30 * time.Second}
+	if err := validateSubscriptionURL(rawURL); err != nil {
+		return nil, "", err
+	}
+
+	client := &http.Client{
+		Timeout: 30 * time.Second,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 10 {
+				return fmt.Errorf("слишком много редиректов")
+			}
+			return validateSubscriptionURL(req.URL.String())
+		},
+	}
 	resp, err := client.Get(rawURL)
 	if err != nil {
 		return nil, "", fmt.Errorf("ошибка загрузки подписки: %w", err)
@@ -723,9 +754,12 @@ func (sm *SubscriptionManager) downloadAndParse(rawURL string) ([]models.Server,
 		return nil, "", fmt.Errorf("сервер вернул код %d", resp.StatusCode)
 	}
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxSubscriptionBytes+1))
 	if err != nil {
 		return nil, "", fmt.Errorf("ошибка чтения ответа: %w", err)
+	}
+	if len(body) > maxSubscriptionBytes {
+		return nil, "", fmt.Errorf("ответ подписки превышает %d МБ", maxSubscriptionBytes>>20)
 	}
 
 	servers, err := ParseSubscription(string(body))

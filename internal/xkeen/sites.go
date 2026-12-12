@@ -567,6 +567,9 @@ func ApplySites(rt Runtime, opts SiteApply, sites []Site) (restart bool, err err
 	sitesDoc := map[string]interface{}{"outbounds": outbounds}
 	outboundsChanged := existed != (len(sites) > 0) || (existed && !sameJSON(current, sitesDoc))
 
+	routingFileMu.Lock()
+	defer routingFileMu.Unlock()
+
 	doc, err := findRoutingDoc(rt, ruleTargetsBalancer(opts.PoolBalancer))
 	if err != nil {
 		return false, err
