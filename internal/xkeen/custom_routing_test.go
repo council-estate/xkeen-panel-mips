@@ -1,0 +1,173 @@
+package xkeen
+
+import (
+	"testing"
+)
+
+func TestNormalizeCustomRouting(t *testing.T) {
+	in := CustomRouting{
+		Order: []string{"proxy", "direct", "proxy"},
+		Direct: RoutingGroup{
+			Domains: []string{"https://MyBank.RU/login", "full:exact.ru", "keyword:sber", "regexp:^internal\\..*$", "ext:geosite_v2fly.dat:category-ru", "domain:mybank.ru"},
+			IPs:     []string{"185.10.20.5/24", "1.2.3.4", "geoip:ru", "ext:geoip_v2fly.dat:ru"},
+		},
+		Proxy: RoutingGroup{
+			Domains: []string{"*.example.ru", "geosite:openai"},
+			IPs:     []string{"2001:db8::1"},
+		},
+		Block: RoutingGroup{
+			Domains: []string{"regexp:^ads\\."},
+			IPs:     []string{},
+		},
+	}
+
+	got, err := NormalizeCustomRouting(in)
+	if err != nil {
+		t.Fatalf("NormalizeCustomRouting: %v", err)
+	}
+
+	// Order deduplicated with missing "block" appended
+	wantOrder := []string{"proxy", "direct", "block"}
+	for i, w := range wantOrder {
+		if got.Order[i] != w {
+			t.Errorf("Order = %v, want %v", got.Order, wantOrder)
+			break
+		}
+	}
+
+	// "https://MyBank.RU/login" and "domain:mybank.ru" collapse to one entry
+	if len(got.Direct.Domains) != 5 || got.Direct.Domains[0] != "domain:mybank.ru" {
+		t.Errorf("Direct.Domains = %v", got.Direct.Domains)
+	}
+	if len(got.Direct.IPs) != 4 || got.Direct.IPs[0] != "185.10.20.0/24" {
+		t.Errorf("Direct.IPs = %v", got.Direct.IPs)
+	}
+	if len(got.Proxy.Domains) != 2 || got.Proxy.Domains[0] != "domain:example.ru" {
+		t.Errorf("Proxy.Domains = %v", got.Proxy.Domains)
+	}
+
+	// Invalid regexp must be rejected
+	if _, err := NormalizeCustomRouting(CustomRouting{
+		Block: RoutingGroup{Domains: []string{"regexp:[unclosed"}},
+	}); err == nil {
+		t.Error("expected error for invalid regexp")
+	}
+
+	// Invalid IP must be rejected
+	if _, err := NormalizeCustomRouting(CustomRouting{
+		Direct: RoutingGroup{IPs: []string{"not-an-ip"}},
+	}); err == nil {
+		t.Error("expected error for invalid IP")
+	}
+
+	// Invalid ext geo format must be rejected
+	if _, err := NormalizeCustomRouting(CustomRouting{
+		Proxy: RoutingGroup{Domains: []string{"ext:broken"}},
+	}); err == nil {
+		t.Error("expected error for malformed ext: rule")
+	}
+}
+
+func TestApplyCustomRoutingOrderAndPlacement(t *testing.T) {
+	routing := map[string]interface{}{
+		"domainStrategy": "AsIs",
+		"rules": []interface{}{
+			map[string]interface{}{"type": "field", "inboundTag": []interface{}{ProbeInboundTag}, "balancerTag": "proxy"},
+			map[string]interface{}{"type": "field", "inboundTag": []interface{}{"redirect", "tproxy"}, "domain": []interface{}{"domain:claude.ai"}, "outboundTag": "site1-pin"},
+			map[string]interface{}{"type": "field", "inboundTag": []interface{}{"redirect", "tproxy"}, "ip": []interface{}{"10.0.0.0/8", "192.168.0.0/16"}, "outboundTag": "direct"},
+			map[string]interface{}{"type": "field", "inboundTag": []interface{}{"redirect", "tproxy"}, "domain": []interface{}{"domain:ru"}, "outboundTag": "direct"},
+			map[string]interface{}{"type": "field", "inboundTag": []interface{}{"redirect", "tproxy"}, "balancerTag": "proxy"},
+		},
+	}
+	doc := &routingDoc{
+		path:    "05_routing.json",
+		config:  map[string]interface{}{"routing": routing},
+		routing: routing,
+	}
+
+	cfg := CustomRouting{
+		Order:  []string{"proxy", "block", "direct"},
+		Proxy:  RoutingGroup{Domains: []string{"domain:special.ru"}},
+		Block:  RoutingGroup{Domains: []string{"regexp:^ads\\."}},
+		Direct: RoutingGroup{IPs: []string{"1.2.3.4"}},
+	}
+
+	if changed := applyCustomRoutingToDoc(doc, cfg, "balancerTag", "proxy"); !changed {
+		t.Fatal("expected first apply to report changed=true")
+	}
+	if changed := applyCustomRoutingToDoc(doc, cfg, "balancerTag", "proxy"); changed {
+		t.Fatal("expected identical second apply to report changed=false")
+	}
+
+	rules := asSlice(doc.routing["rules"])
+	// 5 existing rules + 3 custom rules = 8
+	if len(rules) != 8 {
+		t.Fatalf("rules count = %d, want 8", len(rules))
+	}
+
+	// First 3 rules must stay: probe, site1-pin, LAN direct
+	if !isProbeRule(rules[0].(map[string]interface{})) {
+		t.Errorf("rule[0] should be probe: %+v", rules[0])
+	}
+	if !isSiteRule(rules[1].(map[string]interface{})) {
+		t.Errorf("rule[1] should be site1-pin: %+v", rules[1])
+	}
+	if !isLocalDirectRule(rules[2].(map[string]interface{})) {
+		t.Errorf("rule[2] should be LAN direct: %+v", rules[2])
+	}
+
+	// Next 3 rules must match Order: proxy, block, direct (above domain:ru!)
+	wantTags := []string{"panel-route-proxy-domain", "panel-route-block-domain", "panel-route-direct-ip"}
+	for i, want := range wantTags {
+		r := rules[3+i].(map[string]interface{})
+		if r["ruleTag"] != want {
+			t.Errorf("rule[%d].ruleTag = %v, want %s", 3+i, r["ruleTag"], want)
+		}
+		if len(stringsOf(r["inboundTag"])) != 2 {
+			t.Errorf("rule[%d] did not inherit inboundTag: %+v", 3+i, r)
+		}
+	}
+	if rules[3].(map[string]interface{})["balancerTag"] != "proxy" {
+		t.Errorf("proxy custom rule target = %+v, want balancerTag=proxy", rules[3])
+	}
+	if rules[4].(map[string]interface{})["outboundTag"] != "block" {
+		t.Errorf("block custom rule target = %+v, want outboundTag=block", rules[4])
+	}
+	if rules[5].(map[string]interface{})["outboundTag"] != "direct" {
+		t.Errorf("direct custom rule target = %+v, want outboundTag=direct", rules[5])
+	}
+
+	// Clearing all custom rules leaves the original 5 rules intact
+	if changed := applyCustomRoutingToDoc(doc, DefaultCustomRouting(), "balancerTag", "proxy"); !changed {
+		t.Fatal("expected clearing rules to report changed=true")
+	}
+	if got := len(asSlice(doc.routing["rules"])); got != 5 {
+		t.Fatalf("after clearing got %d rules, want 5", got)
+	}
+}
+
+func TestRoutingStoreRoundtrip(t *testing.T) {
+	dir := t.TempDir()
+	store := NewRoutingStore(dir)
+	if err := store.Load(); err != nil {
+		t.Fatalf("initial Load: %v", err)
+	}
+	want := CustomRouting{
+		Order:  []string{"direct", "proxy", "block"},
+		Direct: RoutingGroup{Domains: []string{"domain:bank.ru"}, IPs: []string{"1.2.3.4"}},
+		Proxy:  RoutingGroup{Domains: []string{"domain:openai.com"}, IPs: []string{}},
+		Block:  RoutingGroup{Domains: []string{"regexp:^ads\\."}, IPs: []string{}},
+	}
+	if err := store.Set(want); err != nil {
+		t.Fatalf("Set: %v", err)
+	}
+
+	reloaded := NewRoutingStore(dir)
+	if err := reloaded.Load(); err != nil {
+		t.Fatalf("reload Load: %v", err)
+	}
+	got := reloaded.Get()
+	if len(got.Order) != 3 || got.Order[0] != "direct" || len(got.Direct.Domains) != 1 || got.Direct.Domains[0] != "domain:bank.ru" {
+		t.Errorf("reloaded = %+v, want %+v", got, want)
+	}
+}

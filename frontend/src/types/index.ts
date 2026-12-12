@@ -138,6 +138,26 @@ export type SitesResponse = {
     sites: Site[]
 }
 
+export type RouteAction = 'direct' | 'proxy' | 'block'
+
+export type RoutingGroup = {
+    domains: string[]
+    ips: string[]
+}
+
+export type CustomRouting = {
+    order: RouteAction[]
+    direct: RoutingGroup
+    proxy: RoutingGroup
+    block: RoutingGroup
+}
+
+export type RoutingResponse = {
+    unavailable: string
+    routing: CustomRouting
+    geo_files: string[]
+}
+
 export type PoolSyncResult = {
     success: boolean
     changed: boolean

@@ -7,6 +7,7 @@ import {
     IconDeviceDesktopFilled,
     IconLoader2,
     IconRefresh,
+    IconRoute,
     IconSettings,
     IconSettingsFilled,
     IconShield,
@@ -26,6 +27,12 @@ import { cn } from '@/lib/utils'
 const TABS: { to: string; label: string; icon: Icon; active: Icon }[] = [
     { to: '/', label: 'Главная', icon: IconShield, active: IconShieldFilled },
     { to: '/servers', label: 'Серверы', icon: IconWorld, active: IconWorld },
+    {
+        to: '/routing',
+        label: 'Маршруты',
+        icon: IconRoute,
+        active: IconRoute,
+    },
     {
         to: '/devices',
         label: 'Устройства',
@@ -164,7 +171,7 @@ export function AppShell() {
                     <nav
                         ref={tabbarRef}
                         aria-label='Разделы'
-                        className='relative grid h-16 grid-cols-4 p-1.5'
+                        className='relative grid h-16 grid-cols-5 p-1.5'
                     >
                         <span
                             aria-hidden

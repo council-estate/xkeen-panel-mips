@@ -5,6 +5,7 @@ import type {
     InfraUpdateState,
     DevicesResponse,
     PoolStatus,
+    RoutingResponse,
     Server,
     SiteSourceOptions,
     SitesResponse,
@@ -41,6 +42,13 @@ export function useSites() {
     return useQuery({
         queryKey: ['sites'],
         queryFn: () => api.get<SitesResponse>('/api/sites'),
+    })
+}
+
+export function useRouting() {
+    return useQuery({
+        queryKey: ['routing'],
+        queryFn: () => api.get<RoutingResponse>('/api/routing'),
     })
 }
 

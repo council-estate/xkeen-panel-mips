@@ -118,6 +118,10 @@ func main() {
 	if err := siteStore.Load(); err != nil {
 		log.Printf("Предупреждение: не удалось загрузить сайты: %v", err)
 	}
+	routingStore := xkeen.NewRoutingStore(cfg.DataDir)
+	if err := routingStore.Load(); err != nil {
+		log.Printf("Предупреждение: не удалось загрузить правила маршрутизации: %v", err)
+	}
 	sites := xkeen.NewSiteManager(siteStore, detector, subManager, cfg.OutboundsFile, cfg.XrayAPIAddr, 12*time.Second)
 	sites.Logf = watchdog.Log
 	sites.Notify = func() { eventBus.Publish(sse.Event{Type: "sites", Data: struct{}{}}) }
@@ -266,7 +270,7 @@ func main() {
 	}
 
 	// HTTP server
-	srv := server.New(cfg, userManager, subManager, watchdog, detector, poolStore, sites, geoMatcher, eventBus, upd, coreUpd, infraUpd, panelSettings, frontendFS)
+	srv := server.New(cfg, userManager, subManager, watchdog, detector, poolStore, sites, routingStore, geoMatcher, eventBus, upd, coreUpd, infraUpd, panelSettings, frontendFS)
 	httpServer := &http.Server{
 		Addr:    fmt.Sprintf(":%d", cfg.Port),
 		Handler: srv.Handler(),

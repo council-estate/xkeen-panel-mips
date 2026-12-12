@@ -31,6 +31,7 @@ type Server struct {
 	detector     *xkeen.Detector
 	pool         *xkeen.PoolStore
 	sites        *xkeen.SiteManager
+	routing      *xkeen.RoutingStore
 	geoip        *geoip.Matcher
 	eventBus     *sse.EventBus
 	updater      *updater.Updater
@@ -40,7 +41,7 @@ type Server struct {
 	frontendFS   fs.FS
 }
 
-func New(cfg *models.Config, um *auth.UserManager, sub *xkeen.SubscriptionManager, wd *monitor.Watchdog, det *xkeen.Detector, pool *xkeen.PoolStore, sites *xkeen.SiteManager, matcher *geoip.Matcher, bus *sse.EventBus, upd *updater.Updater, core *coreupdate.Updater, infra *infraupdate.Updater, settings *api.PanelSettingsHandler, frontendFS fs.FS) *Server {
+func New(cfg *models.Config, um *auth.UserManager, sub *xkeen.SubscriptionManager, wd *monitor.Watchdog, det *xkeen.Detector, pool *xkeen.PoolStore, sites *xkeen.SiteManager, routing *xkeen.RoutingStore, matcher *geoip.Matcher, bus *sse.EventBus, upd *updater.Updater, core *coreupdate.Updater, infra *infraupdate.Updater, settings *api.PanelSettingsHandler, frontendFS fs.FS) *Server {
 	return &Server{
 		config:       cfg,
 		userManager:  um,
@@ -49,6 +50,7 @@ func New(cfg *models.Config, um *auth.UserManager, sub *xkeen.SubscriptionManage
 		detector:     det,
 		pool:         pool,
 		sites:        sites,
+		routing:      routing,
 		geoip:        matcher,
 		eventBus:     bus,
 		updater:      upd,
@@ -78,6 +80,7 @@ func (s *Server) Handler() http.Handler {
 	devicesHandler := api.NewDevicesHandler(s.detector, keenetic.DefaultAddr)
 	setupHandler := api.NewSetupHandler(s.detector, s.subscription, s.watchdog, devicesHandler)
 	sitesHandler := api.NewSitesHandler(s.sites)
+	routingHandler := api.NewRoutingHandler(s.routing, s.detector, s.watchdog.RestartCore, s.watchdog.Log)
 	handlers := api.NewHandlers(s.config, s.subscription, s.watchdog, s.detector, s.pool, s.geoip)
 
 	// API routes
@@ -164,6 +167,9 @@ func (s *Server) Handler() http.Handler {
 			r.Put("/sites/{id}/source", sitesHandler.HandleSource)
 			r.Get("/sites/sources", sitesHandler.HandleSources)
 			r.Delete("/sites/{id}/lock", sitesHandler.HandleUnlock)
+
+			r.Get("/routing", routingHandler.HandleGet)
+			r.Put("/routing", routingHandler.HandlePut)
 
 			r.Get("/update", updateHandler.HandleStatus)
 			r.Post("/update/check", updateHandler.HandleCheck)

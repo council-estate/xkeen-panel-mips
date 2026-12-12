@@ -463,7 +463,7 @@ func applySiteRouting(doc *routingDoc, sites []Site, poolBalancer string) bool {
 		}
 		leading = false
 
-		if tag, _ := rule["balancerTag"].(string); tag == poolBalancer && rule["domain"] != nil {
+		if tag, _ := rule["balancerTag"].(string); tag == poolBalancer && rule["domain"] != nil && !isCustomRoutingRule(rule) {
 			var domains []interface{}
 			for _, d := range asSlice(rule["domain"]) {
 				if s, _ := d.(string); !claimed[s] {
