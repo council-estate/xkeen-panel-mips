@@ -213,7 +213,7 @@ export function HomePage() {
                                 update?.available && update.latest
                                     ? `доступна ${update.latest.tag}`
                                     : update?.auto
-                                      ? `обновится в ${String(update.auto_hour).padStart(2, '0')}:00`
+                                      ? `проверка в ${String(update.auto_hour).padStart(2, '0')}:00`
                                       : 'версия панели'
                             }
                         />
