@@ -7,13 +7,13 @@
 Поддерживает как форк jameszeroX (**XKeen 2.x**, `S05xkeen`), так и классическую схему Skrill0 (1.x, `S24xray`) — расположение файлов, активное ядро (Xray/Mihomo) и режим проксирования определяются автоматически при запуске.
 
 <p align="center">
-  <img src="docs/screenshots/desktop.png" alt="Главная на компьютере" width="100%">
+  <img src="docs/screenshots/desktop.png?v=2" alt="Главная на компьютере" width="100%">
 </p>
 <p align="center">
-  <img src="docs/screenshots/home.png" alt="Главная" width="24%">
-  <img src="docs/screenshots/servers.png" alt="Серверы" width="24%">
-  <img src="docs/screenshots/devices.png" alt="Устройства" width="24%">
-  <img src="docs/screenshots/settings.png" alt="Настройки" width="24%">
+  <img src="docs/screenshots/home.png?v=2" alt="Главная" width="24%">
+  <img src="docs/screenshots/servers.png?v=2" alt="Серверы" width="24%">
+  <img src="docs/screenshots/devices.png?v=2" alt="Устройства" width="24%">
+  <img src="docs/screenshots/settings.png?v=2" alt="Настройки" width="24%">
 </p>
 <p align="center">
   <img src="docs/screenshots/routing_phone0.png" alt="Маршрутизация" width="24%">
