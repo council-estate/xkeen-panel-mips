@@ -219,3 +219,31 @@ func TestRoutingStoreRoundtrip(t *testing.T) {
 		t.Fatalf("reloaded backup info = %+v, want RuleCount=4 BlockQUIC=true", info)
 	}
 }
+
+func TestDomainStrategyNormalizationAndApply(t *testing.T) {
+	norm, err := NormalizeCustomRouting(CustomRouting{DomainStrategy: "ipondemand"})
+	if err != nil || norm.DomainStrategy != "IPOnDemand" {
+		t.Fatalf("got (%q, %v), want (IPOnDemand, nil)", norm.DomainStrategy, err)
+	}
+	if _, err := NormalizeCustomRouting(CustomRouting{DomainStrategy: "bogus"}); err == nil {
+		t.Fatal("expected error for invalid domainStrategy")
+	}
+
+	doc := &routingDoc{
+		config: map[string]interface{}{
+			"routing": map[string]interface{}{
+				"domainStrategy": "AsIs",
+				"rules": []interface{}{
+					map[string]interface{}{"type": "field", "inboundTag": []interface{}{"tproxy"}, "balancerTag": "proxy"},
+				},
+			},
+		},
+	}
+	doc.routing = doc.config["routing"].(map[string]interface{})
+	if changed := applyCustomRoutingToDoc(doc, norm, "balancerTag", "proxy"); !changed {
+		t.Fatal("expected strategy change to report changed=true")
+	}
+	if got := doc.routing["domainStrategy"]; got != "IPOnDemand" {
+		t.Fatalf("routing.domainStrategy = %v, want IPOnDemand", got)
+	}
+}

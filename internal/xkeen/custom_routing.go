@@ -36,11 +36,12 @@ type RoutingGroup struct {
 // CustomRouting is the user-managed routing configuration persisted in data/routing.json
 // and rendered into Xray's 05_routing.json in the exact Order specified.
 type CustomRouting struct {
-	Order     []string     `json:"order"`
-	BlockQUIC bool         `json:"block_quic"`
-	Direct    RoutingGroup `json:"direct"`
-	Proxy     RoutingGroup `json:"proxy"`
-	Block     RoutingGroup `json:"block"`
+	Order          []string     `json:"order"`
+	DomainStrategy string       `json:"domain_strategy,omitempty"`
+	BlockQUIC      bool         `json:"block_quic"`
+	Direct         RoutingGroup `json:"direct"`
+	Proxy          RoutingGroup `json:"proxy"`
+	Block          RoutingGroup `json:"block"`
 }
 
 // RuleCount returns the total number of domain and IP rules across all three groups.
@@ -217,7 +218,7 @@ func (s *RoutingStore) Set(cfg CustomRouting) error {
 }
 
 func equalCustomRouting(a, b CustomRouting) bool {
-	if a.BlockQUIC != b.BlockQUIC {
+	if a.BlockQUIC != b.BlockQUIC || a.DomainStrategy != b.DomainStrategy {
 		return false
 	}
 	return equalStringSlices(a.Order, b.Order) &&
@@ -243,8 +244,9 @@ func equalStringSlices(a, b []string) bool {
 
 func cloneCustomRouting(c CustomRouting) CustomRouting {
 	return CustomRouting{
-		Order:     append([]string(nil), c.Order...),
-		BlockQUIC: c.BlockQUIC,
+		Order:          append([]string(nil), c.Order...),
+		DomainStrategy: c.DomainStrategy,
+		BlockQUIC:      c.BlockQUIC,
 		Direct: RoutingGroup{
 			Domains: append([]string(nil), c.Direct.Domains...),
 			IPs:     append([]string(nil), c.Direct.IPs...),
@@ -279,13 +281,56 @@ func normalizeRouteOrder(order []string) []string {
 	return out
 }
 
-// NormalizeCustomRouting validates and normalizes order, domains, and IPs.
-func NormalizeCustomRouting(in CustomRouting) (CustomRouting, error) {
-	out := CustomRouting{
-		Order:     normalizeRouteOrder(in.Order),
-		BlockQUIC: in.BlockQUIC,
+func normalizeDomainStrategy(raw string) (string, error) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "", nil
 	}
-	var err error
+	switch strings.ToLower(s) {
+	case "asis":
+		return "AsIs", nil
+	case "ipifnonmatch":
+		return "IPIfNonMatch", nil
+	case "ipondemand":
+		return "IPOnDemand", nil
+	default:
+		return "", fmt.Errorf("неизвестная стратегия маршрутизации %q (допустимы AsIs, IPIfNonMatch, IPOnDemand)", raw)
+	}
+}
+
+// CurrentDomainStrategy reads the active domainStrategy from Xray's routing config (defaults to "AsIs").
+func CurrentDomainStrategy(rt Runtime, top Topology) string {
+	if rt.Core != CoreXray {
+		return "AsIs"
+	}
+	targetKey, targetVal, ok := probeTarget(top)
+	if !ok {
+		return "AsIs"
+	}
+	routingFileMu.Lock()
+	doc, err := findRoutingDoc(rt, ruleTargets(targetKey, targetVal))
+	routingFileMu.Unlock()
+	if err != nil {
+		return "AsIs"
+	}
+	raw, _ := doc.routing["domainStrategy"].(string)
+	if norm, err := normalizeDomainStrategy(raw); err == nil && norm != "" {
+		return norm
+	}
+	return "AsIs"
+}
+
+// NormalizeCustomRouting validates and normalizes order, strategy, domains, and IPs.
+func NormalizeCustomRouting(in CustomRouting) (CustomRouting, error) {
+	strategy, err := normalizeDomainStrategy(in.DomainStrategy)
+	if err != nil {
+		return CustomRouting{}, err
+	}
+	out := CustomRouting{
+		Order:          normalizeRouteOrder(in.Order),
+		DomainStrategy: strategy,
+		BlockQUIC:      in.BlockQUIC,
+	}
 	if out.Direct, err = normalizeGroup(in.Direct, "direct"); err != nil {
 		return CustomRouting{}, err
 	}
@@ -540,6 +585,9 @@ func applyCustomRoutingToDoc(doc *routingDoc, cfg CustomRouting, proxyKey, proxy
 	rules = append(rules, custom...)
 	rules = append(rules, remaining[insertAt:]...)
 	routing["rules"] = rules
+	if cfg.DomainStrategy != "" {
+		routing["domainStrategy"] = cfg.DomainStrategy
+	}
 	doc.config["routing"] = routing
 
 	return !sameJSON(before.(map[string]interface{}), doc.config)

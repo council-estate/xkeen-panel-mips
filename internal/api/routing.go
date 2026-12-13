@@ -40,9 +40,14 @@ func (h *RoutingHandler) unavailable() string {
 // HandleGet — GET /api/routing
 func (h *RoutingHandler) HandleGet(w http.ResponseWriter, r *http.Request) {
 	rt := h.detector.Runtime()
+	top := h.detector.Topology()
+	cfg := h.store.Get()
+	if cfg.DomainStrategy == "" {
+		cfg.DomainStrategy = xkeen.CurrentDomainStrategy(rt, top)
+	}
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"unavailable": h.unavailable(),
-		"routing":     h.store.Get(),
+		"routing":     cfg,
 		"geo_files":   xkeen.GeoDatFiles(rt),
 		"backup":      h.store.BackupInfo(),
 	})
