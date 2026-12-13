@@ -79,6 +79,7 @@ func (s *Server) Handler() http.Handler {
 	coreUpdateHandler := api.NewCoreUpdateHandler(s.coreUpdater)
 	infraUpdateHandler := api.NewInfraUpdateHandler(s.infraUpdater)
 	devicesHandler := api.NewDevicesHandler(s.detector, keenetic.DefaultAddr)
+	metricsHandler := api.NewSystemMetricsHandler(s.detector, keenetic.DefaultAddr, s.config.DataDir)
 	setupHandler := api.NewSetupHandler(s.detector, s.subscription, s.watchdog, devicesHandler)
 	sitesHandler := api.NewSitesHandler(s.sites)
 	routingHandler := api.NewRoutingHandler(s.routing, s.detector, s.watchdog.RestartCore, s.watchdog.Log)
@@ -112,6 +113,7 @@ func (s *Server) Handler() http.Handler {
 			r.Use(middleware.Timeout(30 * time.Second))
 
 			r.Get("/status", handlers.HandleStatus)
+			r.Get("/system/metrics", metricsHandler.HandleMetrics)
 
 			r.Get("/subscription", handlers.HandleGetSubscription)
 			r.Post("/subscription", handlers.HandleUpdateSubscription)

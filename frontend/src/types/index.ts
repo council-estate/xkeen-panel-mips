@@ -196,6 +196,36 @@ export type RouteCheckResult = {
     warnings?: string[]
 }
 
+export type SystemMetrics = {
+    model?: string
+    firmware?: string
+    arch?: string
+    cpu_percent: number
+    load_1?: number
+    load_5?: number
+    load_15?: number
+    mem_used_kb: number
+    mem_total_kb: number
+    mem_percent: number
+    swap_used_kb?: number
+    swap_total_kb?: number
+    uptime_sec: number
+    conn_used?: number
+    conn_total?: number
+    wan_name?: string
+    rx_speed_bps: number
+    tx_speed_bps: number
+    rx_bytes?: number
+    tx_bytes?: number
+    disk_used_mb?: number
+    disk_total_mb?: number
+    disk_free_mb?: number
+    disk_percent?: number
+    core_name?: string
+    core_rss_kb?: number
+    panel_rss_kb?: number
+}
+
 export type PoolSyncResult = {
     success: boolean
     changed: boolean

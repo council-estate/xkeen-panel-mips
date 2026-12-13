@@ -7,6 +7,7 @@ import {
     IconWorld,
 } from '@tabler/icons-react'
 import { Group, IconTile, Row, Switch } from '@/components/ios'
+import { SystemMetricsCard } from '@/components/systemMetricsCard'
 import { useSetupState } from '@/pages/welcomePage'
 import { Logo } from '@/components/logo'
 import {
@@ -232,6 +233,8 @@ export function HomePage() {
                     </div>
                 </section>
             </div>
+
+            <SystemMetricsCard />
         </>
     )
 }
