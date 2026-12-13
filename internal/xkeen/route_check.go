@@ -306,13 +306,15 @@ func loadXKeenIPExcludes(rt Runtime) []excludedIPRange {
 }
 
 func defaultOutboundTag(rt Runtime, top Topology, proxyTarget string) string {
-	if rt.OutboundsFile != "" {
-		if cfg, err := ReadOutboundsConfig(rt.OutboundsFile); err == nil {
-			for _, raw := range asSlice(cfg["outbounds"]) {
-				if ob, ok := raw.(map[string]interface{}); ok {
-					if tag, _ := ob["tag"].(string); tag != "" {
-						return tag
-					}
+	for _, path := range ConfigFiles(rt) {
+		var cfg map[string]interface{}
+		if err := ReadJSONC(path, &cfg); err != nil {
+			continue
+		}
+		for _, raw := range asSlice(cfg["outbounds"]) {
+			if ob, ok := raw.(map[string]interface{}); ok {
+				if tag, _ := ob["tag"].(string); tag != "" {
+					return tag
 				}
 			}
 		}
