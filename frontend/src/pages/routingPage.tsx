@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import {
+    IconAlertCircleFilled,
     IconArrowDown,
     IconArrowUp,
     IconBan,
@@ -10,6 +11,7 @@ import {
     IconHistory,
     IconLoader2,
     IconPlus,
+    IconSearch,
     IconShield,
     IconUpload,
     IconWorld,
@@ -30,6 +32,7 @@ import { cn } from '@/lib/utils'
 import type {
     CustomRouting,
     RouteAction,
+    RouteCheckResult,
     RoutingBackupInfo,
     RoutingGroup,
     RoutingResponse,
@@ -750,6 +753,42 @@ export function RoutingPage() {
                 </Group>
             ) : (
                 <>
+                    <RouteChecker
+                        draft={draft}
+                        dirty={dirty}
+                        onQuickAdd={(action, query, kind) => {
+                            const entries =
+                                kind === 'domain'
+                                    ? { domains: [`domain:${query}`], ips: [] }
+                                    : { domains: [], ips: [query] }
+                            const next = cloneRouting(draft)
+                            for (const other of ALL_ACTIONS) {
+                                if (other === action) continue
+                                next[other].domains = next[other].domains.filter(
+                                    d => !entries.domains.includes(d),
+                                )
+                                next[other].ips = next[other].ips.filter(
+                                    ip => !entries.ips.includes(ip),
+                                )
+                            }
+                            for (const d of entries.domains) {
+                                if (!next[action].domains.includes(d)) {
+                                    next[action].domains.push(d)
+                                }
+                            }
+                            for (const ip of entries.ips) {
+                                if (!next[action].ips.includes(ip)) {
+                                    next[action].ips.push(ip)
+                                }
+                            }
+                            setDraft(next)
+                            setImportNotice(
+                                `Добавлено ${query} в ${ACTION_META[action].title} — нажмите «Применить», чтобы сохранить в Xray`,
+                            )
+                            return next
+                        }}
+                    />
+
                     <Group footer='Блокирует UDP/443 (HTTP/3 · QUIC), чтобы браузеры ходили по обычному TCP/TLS — так Xray надёжнее определяет домены (SNI), правила Direct/Proxy/Block не обходятся, а YouTube и Cloudflare реже тупят через VPN.'>
                         <Row
                             icon={
@@ -1300,5 +1339,268 @@ function ImportRoutesSheet({
                 )}
             </Group>
         </Sheet>
+    )
+}
+
+const ACTION_BADGE: Record<RouteAction, string> = {
+    direct: 'border-success/40 bg-success/15 text-success',
+    proxy: 'border-primary/45 bg-primary/18 text-tint',
+    block: 'border-destructive/40 bg-destructive/15 text-destructive',
+}
+
+const KIND_LABEL: Record<RouteCheckResult['kind'], string> = {
+    domain: 'домен',
+    ip: 'IP',
+    cidr: 'CIDR',
+}
+
+function RouteChecker({
+    draft,
+    dirty,
+    onQuickAdd,
+}: {
+    draft: CustomRouting
+    dirty: boolean
+    onQuickAdd: (
+        action: RouteAction,
+        query: string,
+        kind: RouteCheckResult['kind'],
+    ) => CustomRouting
+}) {
+    const [query, setQuery] = useState('')
+    const [result, setResult] = useState<RouteCheckResult | null>(null)
+    const [checkError, setCheckError] = useState('')
+
+    const check = useMutation({
+        mutationFn: (payload: { query: string; draft?: CustomRouting }) =>
+            api.post<RouteCheckResult>('/api/routing/check', payload),
+        onSuccess: res => {
+            setCheckError('')
+            setResult(res)
+        },
+        onError: err => {
+            setResult(null)
+            setCheckError(
+                err instanceof Error ? err.message : 'Не удалось проверить',
+            )
+        },
+    })
+
+    const runCheck = (rawQuery: string, customDraft?: CustomRouting) => {
+        const q = rawQuery.trim()
+        if (!q) return
+        const simDraft = customDraft ?? (dirty ? draft : undefined)
+        check.mutate({ query: q, draft: simDraft })
+    }
+
+    const verdictAction = result?.verdict.action
+    const verdictMeta = verdictAction ? ACTION_META[verdictAction] : null
+    const VerdictIcon = verdictMeta?.icon
+
+    return (
+        <Group
+            title='Проверка маршрута'
+            footer='Проверяет адрес по реальной цепочке: исключения XKeen (ip_exclude.lst) → «Сайты» → локальные сети → ваши «Маршруты» → правила 05_routing.json и геобазы .dat на роутере.'
+        >
+            <div className='flex flex-col gap-3 py-3'>
+                <form
+                    className='flex items-center gap-2'
+                    onSubmit={e => {
+                        e.preventDefault()
+                        runCheck(query)
+                    }}
+                >
+                    <div className='relative flex min-w-0 flex-1 items-center'>
+                        <IconSearch
+                            className='pointer-events-none absolute left-3 size-4 text-muted-foreground'
+                            stroke={2.2}
+                        />
+                        <input
+                            type='text'
+                            value={query}
+                            onChange={e => setQuery(e.target.value)}
+                            placeholder='Домен, URL, IP или CIDR (например sberbank.ru или 77.88.55.242)'
+                            autoComplete='off'
+                            spellCheck={false}
+                            className='min-h-10 w-full rounded-xl bg-fill py-2 pl-9 pr-3 font-mono text-[14px] outline-none placeholder:font-sans placeholder:text-label-tertiary'
+                        />
+                    </div>
+                    <button
+                        type='submit'
+                        disabled={!query.trim() || check.isPending}
+                        className='flex min-h-10 shrink-0 cursor-pointer items-center gap-1.5 rounded-xl bg-primary px-4 text-[14px] font-semibold text-white disabled:opacity-45'
+                    >
+                        {check.isPending && (
+                            <IconLoader2 className='size-4 animate-spin' />
+                        )}
+                        Проверить
+                    </button>
+                </form>
+
+                {checkError && (
+                    <div className='rounded-xl border border-destructive/30 bg-destructive/10 px-3 py-2 text-[14px] text-destructive'>
+                        {checkError}
+                    </div>
+                )}
+
+                {result && verdictMeta && VerdictIcon && (
+                    <div className='flex flex-col gap-3 rounded-2xl border border-white/10 bg-white/[0.04] p-3.5'>
+                        <div className='flex flex-wrap items-center justify-between gap-2'>
+                            <div className='flex min-w-0 flex-wrap items-center gap-2'>
+                                <span
+                                    className={cn(
+                                        'inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[13px] font-semibold',
+                                        ACTION_BADGE[result.verdict.action],
+                                    )}
+                                >
+                                    <VerdictIcon
+                                        className='size-3.5'
+                                        stroke={2.4}
+                                    />
+                                    {verdictMeta.title}
+                                </span>
+                                <span className='break-all font-mono text-[14px] font-medium'>
+                                    {result.query}
+                                </span>
+                                <span className='rounded-md bg-white/10 px-1.5 py-0.5 text-[11px] uppercase text-muted-foreground'>
+                                    {KIND_LABEL[result.kind]}
+                                </span>
+                                {result.simulated_draft && (
+                                    <span className='rounded-md bg-warning/15 px-1.5 py-0.5 text-[11px] font-medium text-warning'>
+                                        с учётом черновика
+                                    </span>
+                                )}
+                            </div>
+                            <span className='font-mono text-[12px] text-muted-foreground'>
+                                {result.verdict.target}
+                            </span>
+                        </div>
+
+                        <div className='flex flex-col gap-1 text-[13px] text-muted-foreground'>
+                            <div>
+                                <span className='text-foreground/85'>
+                                    Источник:
+                                </span>{' '}
+                                {result.verdict.source_label}
+                                {result.verdict.rule_index
+                                    ? ` (правило #${result.verdict.rule_index})`
+                                    : ''}
+                                {' · '}
+                                стратегия{' '}
+                                <span className='font-mono text-foreground/80'>
+                                    {result.domain_strategy}
+                                </span>
+                            </div>
+                            {result.verdict.matched_expr && (
+                                <div className='flex flex-wrap items-center gap-1.5'>
+                                    <span className='text-foreground/85'>
+                                        Совпадение:
+                                    </span>
+                                    <code className='rounded bg-white/8 px-1.5 py-0.5 font-mono text-[12px] text-foreground'>
+                                        {result.verdict.matched_expr}
+                                    </code>
+                                    {result.verdict.matched_item && (
+                                        <>
+                                            <span>→</span>
+                                            <code className='rounded bg-white/8 px-1.5 py-0.5 font-mono text-[12px] text-foreground'>
+                                                {result.verdict.matched_item}
+                                            </code>
+                                        </>
+                                    )}
+                                </div>
+                            )}
+                        </div>
+
+                        {result.warnings && result.warnings.length > 0 && (
+                            <div className='flex flex-col gap-1.5 rounded-xl border border-warning/35 bg-warning/10 px-3 py-2 text-[13px] text-warning'>
+                                {result.warnings.map(w => (
+                                    <div
+                                        key={w}
+                                        className='flex items-start gap-2'
+                                    >
+                                        <IconAlertCircleFilled className='mt-0.5 size-4 shrink-0' />
+                                        <span>{w}</span>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+
+                        {result.resolved_ips &&
+                            result.resolved_ips.length > 0 && (
+                                <div className='flex flex-col gap-1 border-t border-white/10 pt-2.5'>
+                                    <span className='text-[12px] font-medium uppercase tracking-wide text-muted-foreground'>
+                                        DNS-адреса на роутере
+                                    </span>
+                                    <div className='flex flex-col gap-1'>
+                                        {result.resolved_ips.map(entry => (
+                                            <div
+                                                key={entry.ip}
+                                                className='flex flex-wrap items-center justify-between gap-2 text-[12px]'
+                                            >
+                                                <span className='font-mono text-foreground/90'>
+                                                    {entry.ip}
+                                                </span>
+                                                <div className='flex flex-wrap items-center gap-1.5'>
+                                                    <span
+                                                        className={cn(
+                                                            'rounded-full border px-2 py-0.5 font-semibold',
+                                                            ACTION_BADGE[
+                                                                entry.match
+                                                                    .action
+                                                            ],
+                                                        )}
+                                                    >
+                                                        {
+                                                            ACTION_META[
+                                                                entry.match
+                                                                    .action
+                                                            ].short
+                                                        }
+                                                    </span>
+                                                    <span className='font-mono text-muted-foreground'>
+                                                        {entry.match
+                                                            .matched_expr ||
+                                                            entry.match
+                                                                .source_label}
+                                                    </span>
+                                                </div>
+                                            </div>
+                                        ))}
+                                    </div>
+                                </div>
+                            )}
+
+                        {result.dns_note && (
+                            <div className='text-[12px] text-muted-foreground'>
+                                {result.dns_note}
+                            </div>
+                        )}
+
+                        <div className='flex flex-wrap items-center gap-1.5 border-t border-white/10 pt-2.5'>
+                            <span className='mr-1 text-[12px] text-muted-foreground'>
+                                Переназначить:
+                            </span>
+                            {ALL_ACTIONS.map(act => (
+                                <button
+                                    key={act}
+                                    type='button'
+                                    onClick={() => {
+                                        const nextDraft = onQuickAdd(
+                                            act,
+                                            result.query,
+                                            result.kind,
+                                        )
+                                        runCheck(result.query, nextDraft)
+                                    }}
+                                    className='cursor-pointer rounded-full bg-white/8 px-2.5 py-1 text-[12px] font-medium text-foreground/90 hover:bg-white/15'
+                                >
+                                    + В {ACTION_META[act].title}
+                                </button>
+                            ))}
+                        </div>
+                    </div>
+                )}
+            </div>
+        </Group>
     )
 }

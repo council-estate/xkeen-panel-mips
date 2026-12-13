@@ -1,8 +1,10 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
+	"time"
 
 	"xkeen-panel/internal/xkeen"
 )
@@ -144,4 +146,34 @@ func (h *RoutingHandler) HandleRollback(w http.ResponseWriter, r *http.Request) 
 		"routing":    norm,
 		"backup":     h.store.BackupInfo(),
 	})
+}
+
+// HandleCheck — POST /api/routing/check
+func (h *RoutingHandler) HandleCheck(w http.ResponseWriter, r *http.Request) {
+	if reason := h.unavailable(); reason != "" {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": reason})
+		return
+	}
+
+	var req struct {
+		Query string               `json:"query"`
+		Draft *xkeen.CustomRouting `json:"draft,omitempty"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "неверный формат запроса"})
+		return
+	}
+
+	dnsCtx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+	defer cancel()
+
+	rt := h.detector.Runtime()
+	top := h.detector.Topology()
+	res, err := xkeen.CheckRoute(dnsCtx, rt, top, req.Query, req.Draft)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+
+	writeJSON(w, http.StatusOK, res)
 }

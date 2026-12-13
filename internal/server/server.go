@@ -174,6 +174,7 @@ func (s *Server) Handler() http.Handler {
 			r.Get("/routing", routingHandler.HandleGet)
 			r.Put("/routing", routingHandler.HandlePut)
 			r.Post("/routing/rollback", routingHandler.HandleRollback)
+			r.Post("/routing/check", routingHandler.HandleCheck)
 
 			r.Get("/update", updateHandler.HandleStatus)
 			r.Post("/update/check", updateHandler.HandleCheck)

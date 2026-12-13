@@ -166,6 +166,33 @@ export type RoutingResponse = {
     backup?: RoutingBackupInfo | null
 }
 
+export type RouteCheckMatch = {
+    action: RouteAction
+    target: string
+    source: string
+    source_label: string
+    rule_tag?: string
+    rule_index?: number
+    matched_expr?: string
+    matched_item?: string
+}
+
+export type RouteCheckIPResult = {
+    ip: string
+    match: RouteCheckMatch
+}
+
+export type RouteCheckResult = {
+    query: string
+    kind: 'domain' | 'ip' | 'cidr'
+    domain_strategy: string
+    simulated_draft: boolean
+    verdict: RouteCheckMatch
+    resolved_ips?: RouteCheckIPResult[]
+    dns_note?: string
+    warnings?: string[]
+}
+
 export type PoolSyncResult = {
     success: boolean
     changed: boolean
