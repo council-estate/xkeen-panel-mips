@@ -17,6 +17,7 @@ import {
 } from '@tabler/icons-react'
 import { Glass } from '@/components/glass'
 import { Logo } from '@/components/logo'
+import { SnowfallOverlay, SnowToggleButton } from '@/components/snowfall'
 import { useEventSource } from '@/hooks/useEventSource'
 import { useIndicator } from '@/hooks/useIndicator'
 import { useStatus } from '@/hooks/usePanelData'
@@ -75,6 +76,7 @@ export function AppShell() {
     return (
         <div className='min-h-dvh lg:flex lg:gap-6 lg:p-3'>
             <div aria-hidden className='bg-page fixed inset-0 -z-20' />
+            <SnowfallOverlay />
 
             {(s?.restarting || updated) && (
                 <div className='fixed inset-x-0 top-[max(10px,env(safe-area-inset-top))] z-30 flex justify-center px-4'>
@@ -104,7 +106,7 @@ export function AppShell() {
             <Glass className='sticky top-3 hidden h-[calc(100dvh-1.5rem)] w-60 shrink-0 flex-col gap-1 rounded-[22px] px-3 py-5 lg:flex'>
                 <div className='flex items-center gap-2.5 px-2 pb-4'>
                     <Logo size={34} />
-                    <div>
+                    <div className='min-w-0 flex-1'>
                         <div className='text-[15px] font-semibold tracking-[-0.24px]'>
                             XKeen
                         </div>
@@ -123,6 +125,7 @@ export function AppShell() {
                             {info.label}
                         </div>
                     </div>
+                    <SnowToggleButton />
                 </div>
                 <nav
                     ref={sidebarRef}

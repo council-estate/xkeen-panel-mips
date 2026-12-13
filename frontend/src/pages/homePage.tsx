@@ -1,12 +1,14 @@
 import { type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import {
+    IconChevronRight,
     IconDeviceDesktop,
     IconDownload,
     IconRefresh,
     IconWorld,
 } from '@tabler/icons-react'
 import { Group, IconTile, Row, Switch } from '@/components/ios'
+import { SnowToggleButton } from '@/components/snowfall'
 import { SystemMetricsCard } from '@/components/systemMetricsCard'
 import { useSetupState } from '@/pages/welcomePage'
 import { Logo } from '@/components/logo'
@@ -48,7 +50,7 @@ export function HomePage() {
     const code = serverCountry(current)
     const isPool = pool?.mode === 'pool'
     const isAuto = isPool && !pool?.pin_manual
-    const events = panelEvents(logs, 5)
+    const events = panelEvents(logs, 7)
 
     const inVpn = devices?.devices.filter(d => d.vpn).length ?? 0
     const online = devices?.devices.filter(d => d.active).length ?? 0
@@ -67,7 +69,10 @@ export function HomePage() {
                         XKeen
                     </h1>
                 </div>
-                <StatusPill label={info.label} tone={info.tone} />
+                <div className='flex items-center gap-2'>
+                    <SnowToggleButton />
+                    <StatusPill label={info.label} tone={info.tone} />
+                </div>
             </header>
             <h1 className='hidden px-1 text-[34px] font-bold tracking-[0.37px] lg:block'>
                 Главная
@@ -84,52 +89,58 @@ export function HomePage() {
                 </Group>
             )}
 
-            <div className='grid grid-cols-1 gap-4 lg:grid-cols-2 lg:items-start'>
+            <div className='grid grid-cols-1 gap-4 lg:grid-cols-2 lg:items-stretch'>
                 <div className='flex flex-col gap-4'>
-                    <section className='flex flex-col gap-3.5 rounded-card bg-card p-[18px]'>
-                        <div className='flex items-center gap-3.5'>
-                            <div className='flex size-14 shrink-0 items-center justify-center rounded-2xl bg-white/8 text-[22px] font-bold tracking-[-0.5px]'>
-                                {code || '—'}
-                            </div>
-                            <div className='min-w-0'>
-                                <div className='truncate text-[22px] font-bold tracking-[-0.26px]'>
-                                    {countryName(code) ||
-                                        status?.current_server ||
-                                        'Сервер не выбран'}
+                    <section className='flex flex-col gap-1.5'>
+                        <h2 className='px-4 text-[13px] uppercase tracking-[-0.08px] text-muted-foreground'>
+                            Подключение
+                        </h2>
+                        <div className='flex flex-col gap-3.5 rounded-card bg-card p-[18px]'>
+                            <div className='flex items-center gap-3.5'>
+                                <div className='flex size-14 shrink-0 items-center justify-center rounded-2xl bg-white/8 text-[22px] font-bold tracking-[-0.5px]'>
+                                    {code || '—'}
                                 </div>
-                                <div className='truncate text-[15px] tracking-[-0.24px] text-muted-foreground'>
-                                    {current?.name ?? status?.current_server}
-                                    {status &&
-                                        status.latency_ms > 0 &&
-                                        ` · ${status.latency_ms} мс`}
+                                <div className='min-w-0'>
+                                    <div className='truncate text-[22px] font-bold tracking-[-0.26px]'>
+                                        {countryName(code) ||
+                                            status?.current_server ||
+                                            'Сервер не выбран'}
+                                    </div>
+                                    <div className='truncate text-[15px] tracking-[-0.24px] text-muted-foreground'>
+                                        {current?.name ??
+                                            status?.current_server}
+                                        {status &&
+                                            status.latency_ms > 0 &&
+                                            ` · ${status.latency_ms} мс`}
+                                    </div>
                                 </div>
                             </div>
+                            {isPool && (
+                                <div className='flex min-h-11 items-center gap-3 border-t border-white/10 pt-2.5'>
+                                    <div className='min-w-0 flex-1'>
+                                        <div className='text-[17px] tracking-[-0.43px]'>
+                                            Выбирать сервер сам
+                                        </div>
+                                        <div className='mt-0.5 text-[13px] text-muted-foreground'>
+                                            {pool?.pin_note ||
+                                                (isAuto
+                                                    ? `Самый быстрый из ${pool?.pool_tags?.length ?? 0} серверов пула`
+                                                    : 'Сервер выбран вручную')}
+                                        </div>
+                                    </div>
+                                    <Switch
+                                        checked={isAuto}
+                                        onChange={toggleAuto}
+                                        label='Выбирать сервер сам'
+                                        disabled={
+                                            auto.isPending ||
+                                            pin.isPending ||
+                                            !pool?.api_available
+                                        }
+                                    />
+                                </div>
+                            )}
                         </div>
-                        {isPool && (
-                            <div className='flex min-h-11 items-center gap-3 border-t border-white/10 pt-2.5'>
-                                <div className='min-w-0 flex-1'>
-                                    <div className='text-[17px] tracking-[-0.43px]'>
-                                        Выбирать сервер сам
-                                    </div>
-                                    <div className='mt-0.5 text-[13px] text-muted-foreground'>
-                                        {pool?.pin_note ||
-                                            (isAuto
-                                                ? `Самый быстрый из ${pool?.pool_tags?.length ?? 0} серверов пула`
-                                                : 'Сервер выбран вручную')}
-                                    </div>
-                                </div>
-                                <Switch
-                                    checked={isAuto}
-                                    onChange={toggleAuto}
-                                    label='Выбирать сервер сам'
-                                    disabled={
-                                        auto.isPending ||
-                                        pin.isPending ||
-                                        !pool?.api_available
-                                    }
-                                />
-                            </div>
-                        )}
                     </section>
 
                     <div className='grid grid-cols-2 gap-3.5'>
@@ -213,23 +224,38 @@ export function HomePage() {
                     <h2 className='px-4 text-[13px] uppercase tracking-[-0.08px] text-muted-foreground'>
                         События
                     </h2>
-                    <div className='divide-y divide-white/10 rounded-card bg-card px-4'>
-                        {events.length === 0 && (
-                            <p className='py-3 text-[15px] text-muted-foreground'>
+                    <div className='flex flex-1 flex-col gap-2 rounded-card bg-card p-3.5'>
+                        {events.length === 0 ? (
+                            <div className='flex flex-1 items-center justify-center rounded-2xl bg-white/[0.04] px-4 py-6 text-[14px] text-muted-foreground'>
                                 Пока ничего не происходило
-                            </p>
-                        )}
-                        {events.map((e, i) => (
-                            <div
-                                key={i}
-                                className='flex gap-3 py-3 text-[15px] leading-snug tracking-[-0.24px]'
-                            >
-                                <span className='shrink-0 tabular-nums text-muted-foreground'>
-                                    {e.time}
-                                </span>
-                                <span className='min-w-0'>{e.text}</span>
                             </div>
-                        ))}
+                        ) : (
+                            <div className='flex flex-col gap-2'>
+                                {events.map((e, i) => (
+                                    <div
+                                        key={i}
+                                        className='flex items-baseline gap-3 rounded-2xl bg-white/[0.04] px-3.5 py-2.5 text-[14px] leading-snug tracking-[-0.2px]'
+                                    >
+                                        <span className='shrink-0 font-mono text-[12px] tabular-nums text-muted-foreground'>
+                                            {e.time}
+                                        </span>
+                                        <span className='min-w-0'>
+                                            {e.text}
+                                        </span>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                        <Link
+                            to='/settings/diagnostics'
+                            className='mt-auto flex items-center justify-between rounded-2xl bg-white/[0.03] px-3.5 py-2.5 text-[13px] font-medium text-muted-foreground transition-colors hover:bg-white/[0.07] hover:text-foreground'
+                        >
+                            <span>Полный журнал событий</span>
+                            <IconChevronRight
+                                className='size-4 text-label-tertiary'
+                                stroke={2.4}
+                            />
+                        </Link>
                     </div>
                 </section>
             </div>

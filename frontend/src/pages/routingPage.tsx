@@ -850,7 +850,10 @@ export function RoutingPage() {
                     />
 
                     <div className='grid grid-cols-1 items-start gap-5 lg:grid-cols-2'>
-                        <Group footer='Блокирует UDP/443 (HTTP/3 · QUIC), чтобы браузеры ходили по обычному TCP/TLS — так Xray надёжнее определяет домены (SNI), правила Direct/Proxy/Block не обходятся, а YouTube и Cloudflare реже тупят через VPN.'>
+                        <Group
+                            title='Протокол QUIC'
+                            footer='Блокирует UDP/443 (HTTP/3 · QUIC), чтобы браузеры ходили по обычному TCP/TLS — так Xray надёжнее определяет домены (SNI), правила Direct/Proxy/Block не обходятся, а YouTube и Cloudflare реже тупят через VPN.'
+                        >
                             <Row
                                 icon={
                                     <IconTile color='#ff9f0a'>
@@ -890,22 +893,24 @@ export function RoutingPage() {
                                 ).hint
                             }
                         >
-                            <div className='py-2.5'>
-                                <Segmented
-                                    options={STRATEGY_OPTIONS.map(o => ({
-                                        value: o.value,
-                                        label: o.label,
-                                    }))}
-                                    value={draft.domain_strategy ?? 'AsIs'}
-                                    onChange={next => {
-                                        setError('')
-                                        setDraft(prev => ({
-                                            ...prev,
-                                            domain_strategy: next,
-                                        }))
-                                    }}
-                                    label='Стратегия маршрутизации'
-                                />
+                            <div className='flex min-h-[60px] items-center py-2.5'>
+                                <div className='w-full'>
+                                    <Segmented
+                                        options={STRATEGY_OPTIONS.map(o => ({
+                                            value: o.value,
+                                            label: o.label,
+                                        }))}
+                                        value={draft.domain_strategy ?? 'AsIs'}
+                                        onChange={next => {
+                                            setError('')
+                                            setDraft(prev => ({
+                                                ...prev,
+                                                domain_strategy: next,
+                                            }))
+                                        }}
+                                        label='Стратегия маршрутизации'
+                                    />
+                                </div>
                             </div>
                         </Group>
                     </div>
@@ -1578,7 +1583,8 @@ function RouteChecker({
                                     Источник:
                                 </span>{' '}
                                 {result.verdict.source_label}
-                                {result.verdict.rule_index
+                                {result.verdict.rule_index &&
+                                result.verdict.source !== 'xray_rule'
                                     ? ` (правило #${result.verdict.rule_index})`
                                     : ''}
                                 {' · '}
