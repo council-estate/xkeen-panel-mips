@@ -140,6 +140,8 @@ export type SitesResponse = {
 
 export type RouteAction = 'direct' | 'proxy' | 'block'
 
+export type DomainStrategy = 'AsIs' | 'IPIfNonMatch' | 'IPOnDemand'
+
 export type RoutingGroup = {
     domains: string[]
     ips: string[]
@@ -147,6 +149,7 @@ export type RoutingGroup = {
 
 export type CustomRouting = {
     order: RouteAction[]
+    domain_strategy?: DomainStrategy
     block_quic?: boolean
     direct: RoutingGroup
     proxy: RoutingGroup

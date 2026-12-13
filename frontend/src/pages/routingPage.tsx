@@ -31,6 +31,7 @@ import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import type {
     CustomRouting,
+    DomainStrategy,
     RouteAction,
     RouteCheckResult,
     RoutingBackupInfo,
@@ -95,8 +96,45 @@ const ACTION_META: Record<
     },
 }
 
+const STRATEGY_OPTIONS: {
+    value: DomainStrategy
+    label: string
+    hint: string
+}[] = [
+    {
+        value: 'AsIs',
+        label: 'AsIs',
+        hint: 'Рекомендуется для роутера. Сайты проверяются только по доменам (SNI), трафик без домена — по IP. Максимально быстро и без лишних DNS-запросов.',
+    },
+    {
+        value: 'IPIfNonMatch',
+        label: 'IPIfNonMatch',
+        hint: 'Сначала проверяет доменные правила; если ни одно не сработало (и нет общего правила проксирования выше), резолвит домен в IP и проверяет IP-правила.',
+    },
+    {
+        value: 'IPOnDemand',
+        label: 'IPOnDemand',
+        hint: 'При встрече любого IP-правила (например geoip:ru или вашего CIDR) сразу резолвит домен в IP. Требует рабочий DNS в Xray и может чуть замедлять первый коннект.',
+    },
+]
+
+function normalizeStrategy(raw: unknown): DomainStrategy | null {
+    if (typeof raw !== 'string') return null
+    switch (raw.trim().toLowerCase()) {
+        case 'asis':
+            return 'AsIs'
+        case 'ipifnonmatch':
+            return 'IPIfNonMatch'
+        case 'ipondemand':
+            return 'IPOnDemand'
+        default:
+            return null
+    }
+}
+
 const DEFAULT_ROUTING: CustomRouting = {
     order: ['block', 'direct', 'proxy'],
+    domain_strategy: 'AsIs',
     block_quic: false,
     direct: { domains: [], ips: [] },
     proxy: { domains: [], ips: [] },
@@ -106,6 +144,7 @@ const DEFAULT_ROUTING: CustomRouting = {
 function cloneRouting(r: CustomRouting): CustomRouting {
     return {
         order: [...r.order],
+        domain_strategy: normalizeStrategy(r.domain_strategy) ?? 'AsIs',
         block_quic: !!r.block_quic,
         direct: {
             domains: [...(r.direct?.domains ?? [])],
@@ -136,6 +175,7 @@ type ParsedImport =
           ok: true
           routing: CustomRouting
           hasOrder: boolean
+          hasStrategy: boolean
           hasBlockQuic: boolean
           count: number
       }
@@ -146,6 +186,7 @@ function serializeRouting(r: CustomRouting): string {
         format: 'xkeen-panel-routes',
         version: 1,
         order: [...r.order],
+        domain_strategy: normalizeStrategy(r.domain_strategy) ?? 'AsIs',
         block_quic: !!r.block_quic,
         direct: {
             domains: [...(r.direct?.domains ?? [])],
@@ -278,6 +319,7 @@ function parseImportedRouting(raw: string): ParsedImport {
         'proxy' in root ||
         'block' in root ||
         'order' in root ||
+        'domain_strategy' in root ||
         'block_quic' in root
     if (!hasKnownField) {
         return {
@@ -308,6 +350,20 @@ function parseImportedRouting(raw: string): ParsedImport {
         hasOrder = true
     }
 
+    let domainStrategy: DomainStrategy = 'AsIs'
+    let hasStrategy = false
+    if (root.domain_strategy !== undefined) {
+        const parsedStrategy = normalizeStrategy(root.domain_strategy)
+        if (!parsedStrategy) {
+            return {
+                ok: false,
+                error: 'Поле domain_strategy должно быть AsIs, IPIfNonMatch или IPOnDemand',
+            }
+        }
+        domainStrategy = parsedStrategy
+        hasStrategy = true
+    }
+
     let blockQuic = false
     let hasBlockQuic = false
     if (root.block_quic !== undefined) {
@@ -330,6 +386,7 @@ function parseImportedRouting(raw: string): ParsedImport {
 
     const routing: CustomRouting = {
         order,
+        domain_strategy: domainStrategy,
         block_quic: blockQuic,
         direct: direct.group,
         proxy: proxy.group,
@@ -340,7 +397,7 @@ function parseImportedRouting(raw: string): ParsedImport {
         groupCount(routing.proxy) +
         groupCount(routing.block)
 
-    return { ok: true, routing, hasOrder, hasBlockQuic, count }
+    return { ok: true, routing, hasOrder, hasStrategy, hasBlockQuic, count }
 }
 
 function isIPOrCIDR(s: string) {
@@ -627,6 +684,9 @@ export function RoutingPage() {
         if (mode === 'replace') {
             setDraft(prev => ({
                 order: parsed.hasOrder ? [...parsed.routing.order] : [...prev.order],
+                domain_strategy: parsed.hasStrategy
+                    ? parsed.routing.domain_strategy
+                    : prev.domain_strategy,
                 block_quic: parsed.hasBlockQuic
                     ? !!parsed.routing.block_quic
                     : !!prev.block_quic,
@@ -757,7 +817,7 @@ export function RoutingPage() {
                         draft={draft}
                         dirty={dirty}
                         onQuickAdd={(action, query, kind) => {
-                            const entries =
+                            const entries: RoutingGroup =
                                 kind === 'domain'
                                     ? { domains: [`domain:${query}`], ips: [] }
                                     : { domains: [], ips: [query] }
@@ -789,33 +849,66 @@ export function RoutingPage() {
                         }}
                     />
 
-                    <Group footer='Блокирует UDP/443 (HTTP/3 · QUIC), чтобы браузеры ходили по обычному TCP/TLS — так Xray надёжнее определяет домены (SNI), правила Direct/Proxy/Block не обходятся, а YouTube и Cloudflare реже тупят через VPN.'>
-                        <Row
-                            icon={
-                                <IconTile color='#ff9f0a'>
-                                    <IconBan
-                                        className='size-[17px]'
-                                        stroke={2.2}
+                    <div className='grid grid-cols-1 items-start gap-5 lg:grid-cols-2'>
+                        <Group footer='Блокирует UDP/443 (HTTP/3 · QUIC), чтобы браузеры ходили по обычному TCP/TLS — так Xray надёжнее определяет домены (SNI), правила Direct/Proxy/Block не обходятся, а YouTube и Cloudflare реже тупят через VPN.'>
+                            <Row
+                                icon={
+                                    <IconTile color='#ff9f0a'>
+                                        <IconBan
+                                            className='size-[17px]'
+                                            stroke={2.2}
+                                        />
+                                    </IconTile>
+                                }
+                                label='Отключить весь трафик QUIC'
+                                hint='UDP порт 443 → block'
+                                trailing={
+                                    <Switch
+                                        checked={!!draft.block_quic}
+                                        onChange={next => {
+                                            setError('')
+                                            setDraft(prev => ({
+                                                ...prev,
+                                                block_quic: next,
+                                            }))
+                                        }}
+                                        label='Отключить весь трафик QUIC'
                                     />
-                                </IconTile>
+                                }
+                            />
+                        </Group>
+
+                        <Group
+                            title='Стратегия маршрутизации (domainStrategy)'
+                            footer={
+                                (
+                                    STRATEGY_OPTIONS.find(
+                                        o =>
+                                            o.value ===
+                                            (draft.domain_strategy ?? 'AsIs'),
+                                    ) ?? STRATEGY_OPTIONS[0]
+                                ).hint
                             }
-                            label='Отключить весь трафик QUIC'
-                            hint='UDP порт 443 → block'
-                            trailing={
-                                <Switch
-                                    checked={!!draft.block_quic}
+                        >
+                            <div className='py-2.5'>
+                                <Segmented
+                                    options={STRATEGY_OPTIONS.map(o => ({
+                                        value: o.value,
+                                        label: o.label,
+                                    }))}
+                                    value={draft.domain_strategy ?? 'AsIs'}
                                     onChange={next => {
                                         setError('')
                                         setDraft(prev => ({
                                             ...prev,
-                                            block_quic: next,
+                                            domain_strategy: next,
                                         }))
                                     }}
-                                    label='Отключить весь трафик QUIC'
+                                    label='Стратегия маршрутизации'
                                 />
-                            }
-                        />
-                    </Group>
+                            </div>
+                        </Group>
+                    </div>
 
                     <div className='grid grid-cols-1 items-start gap-5 lg:grid-cols-2'>
                         <Group
@@ -1224,6 +1317,9 @@ function ImportRoutesSheet({
               `Direct: ${groupCount(parsed.routing.direct)}`,
               `Proxy: ${groupCount(parsed.routing.proxy)}`,
               `Block: ${groupCount(parsed.routing.block)}`,
+              mode === 'replace' && parsed.hasStrategy
+                  ? `стратегия: ${parsed.routing.domain_strategy}`
+                  : null,
               mode === 'replace' && parsed.hasBlockQuic
                   ? `QUIC: ${parsed.routing.block_quic ? 'выкл' : 'вкл'}`
                   : null,
