@@ -15,6 +15,12 @@
   <img src="docs/screenshots/devices.png" alt="Устройства" width="24%">
   <img src="docs/screenshots/settings.png" alt="Настройки" width="24%">
 </p>
+<p align="center">
+  <img src="docs/screenshots/routing_phone0.png" alt="Маршрутизация" width="24%">
+  <img src="docs/screenshots/routing_phone1.png" alt="Маршрутизация" width="24%">
+  <img src="docs/screenshots/routing_phone2.png" alt="Маршрутизация" width="24%">
+  <img src="docs/screenshots/routing_phone3.png" alt="Проверка маршрута" width="24%">
+</p>
 
 ---
 
