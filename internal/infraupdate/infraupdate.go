@@ -235,6 +235,9 @@ func (u *Updater) State() State {
 	}
 	if latest != nil && xkeenReason == "" {
 		state.XKeen.Available = newer(version, latest.Tag)
+		if !state.XKeen.Available {
+			state.XKeen.ApplyError = ""
+		}
 	}
 	return state
 }
@@ -246,6 +249,7 @@ func (u *Updater) notify() {
 }
 
 func (u *Updater) Check(ctx context.Context) (State, error) {
+	u.refresh()
 	if _, reason := u.xkeenSupported(); reason != "" {
 		return u.State(), fmt.Errorf("%s", reason)
 	}
@@ -259,6 +263,7 @@ func (u *Updater) Check(ctx context.Context) (State, error) {
 	} else {
 		u.checkErr = ""
 		u.latest = &release
+		delete(u.applyErr, ItemXKeen)
 	}
 	u.mu.Unlock()
 

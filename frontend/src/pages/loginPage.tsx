@@ -40,6 +40,7 @@ export function LoginPage() {
     })
 
     const showPasskey = passkeySupported() && authStatus.data?.passkey_enabled
+    const totpRequired = authStatus.data?.totp_enabled !== false
 
     const handleSubmit = (e: React.FormEvent) => {
         e.preventDefault()
@@ -121,32 +122,37 @@ export function LoginPage() {
                                     required
                                 />
                             </div>
-                            <div className='space-y-2'>
-                                <Label htmlFor='login-totp'>TOTP-код</Label>
-                                <Input
-                                    id='login-totp'
-                                    name='totp'
-                                    type='text'
-                                    inputMode='numeric'
-                                    autoComplete='one-time-code'
-                                    pattern='[0-9]*'
-                                    maxLength={6}
-                                    value={totpCode}
-                                    onChange={e =>
-                                        setTotpCode(
-                                            e.target.value.replace(/\D/g, ''),
-                                        )
-                                    }
-                                    placeholder='000000'
-                                    required
-                                    className='text-center text-xl tracking-[0.3em] placeholder:tracking-[0.3em]'
-                                />
-                            </div>
+                            {totpRequired && (
+                                <div className='space-y-2'>
+                                    <Label htmlFor='login-totp'>TOTP-код</Label>
+                                    <Input
+                                        id='login-totp'
+                                        name='totp'
+                                        type='text'
+                                        inputMode='numeric'
+                                        autoComplete='one-time-code'
+                                        pattern='[0-9]*'
+                                        maxLength={6}
+                                        value={totpCode}
+                                        onChange={e =>
+                                            setTotpCode(
+                                                e.target.value.replace(
+                                                    /\D/g,
+                                                    '',
+                                                ),
+                                            )
+                                        }
+                                        placeholder='000000'
+                                        required
+                                        className='text-center text-xl tracking-[0.3em] placeholder:tracking-[0.3em]'
+                                    />
+                                </div>
+                            )}
                             <Button
                                 type='submit'
                                 disabled={
                                     loginMutation.isPending ||
-                                    totpCode.length !== 6
+                                    (totpRequired && totpCode.length !== 6)
                                 }
                                 className='w-full'
                             >

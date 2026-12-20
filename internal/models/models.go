@@ -175,7 +175,8 @@ type SetupRequest struct {
 
 // SetupConfirmRequest confirms the TOTP enrolment.
 type SetupConfirmRequest struct {
-	Code string `json:"code"`
+	Code     string `json:"code"`
+	SkipTOTP bool   `json:"skip_totp,omitempty"`
 }
 
 // LoginRequest is a login attempt.

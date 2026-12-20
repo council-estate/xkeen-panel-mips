@@ -304,6 +304,7 @@ export type SubscriptionInfo = {
 export type AuthStatus = {
     setup_required: boolean
     passkey_enabled?: boolean
+    totp_enabled?: boolean
 }
 
 export type SetupResponse = {

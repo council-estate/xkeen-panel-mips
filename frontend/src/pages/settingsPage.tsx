@@ -11,9 +11,12 @@ import {
     IconCpu,
     IconDownload,
     IconFingerprint,
+    IconShield,
     IconWand,
 } from '@tabler/icons-react'
 import { Group, IconTile, PageTitle, Row, Switch } from '@/components/ios'
+import { Sheet } from '@/components/sheet'
+import { TOTPSetup } from '@/components/totpSetup'
 import {
     CountriesSheet,
     RefreshSheet,
@@ -32,7 +35,7 @@ import { api } from '@/lib/api'
 import { ACCENTS, useAccent } from '@/lib/theme'
 import { cn } from '@/lib/utils'
 import { passkeySupported, registerPasskey } from '@/lib/webauthn'
-import type { Status } from '@/types'
+import type { AuthStatus, SetupResponse, Status } from '@/types'
 
 const icon = (color: string, Glyph: typeof IconCpu) => (
     <IconTile color={color}>
@@ -78,8 +81,16 @@ export function SettingsPage() {
     })
     const passkey = passkeys.data?.passkeys?.[0]
 
+    const authStatus = useQuery({
+        queryKey: ['authStatus'],
+        queryFn: () => api.get<AuthStatus>('/api/auth/status'),
+    })
+    const totpEnabled = authStatus.data?.totp_enabled !== false
+
     const servers = useServers().data ?? []
-    const [sheet, setSheet] = useState<'countries' | 'refresh' | null>(null)
+    const [sheet, setSheet] = useState<'countries' | 'refresh' | 'totp' | null>(
+        null,
+    )
     const settings = useQuery({
         queryKey: ['panel-settings'],
         queryFn: () => api.get<PanelSettings>('/api/panel/settings'),
@@ -239,6 +250,13 @@ export function SettingsPage() {
                         />
                     )}
                     <Row
+                        icon={icon('#ff9f0a', IconShield)}
+                        label='Двухфакторка (TOTP)'
+                        detail={totpEnabled ? 'Включена' : 'Выключена'}
+                        onClick={() => setSheet('totp')}
+                        trailing={chevron}
+                    />
+                    <Row
                         icon={icon('#5856d6', IconWand)}
                         label='Мастер настройки'
                         to='/welcome'
@@ -305,9 +323,160 @@ export function SettingsPage() {
                 </Group>
             </div>
 
+            <TotpSheet
+                open={sheet === 'totp'}
+                onClose={() => setSheet(null)}
+                enabled={totpEnabled}
+                onChanged={() =>
+                    qc.invalidateQueries({ queryKey: ['authStatus'] })
+                }
+            />
+
             <p className='px-4 text-center text-xs text-label-tertiary'>
                 XKeen Panel{status?.panel_version ? ` ${status.panel_version}` : ''} · council_estate&apos;s fork
             </p>
         </>
+    )
+}
+
+function TotpSheet({
+    open,
+    onClose,
+    enabled,
+    onChanged,
+}: {
+    open: boolean
+    onClose: () => void
+    enabled: boolean
+    onChanged: () => void
+}) {
+    const [password, setPassword] = useState('')
+    const [setupData, setSetupData] = useState<SetupResponse | null>(null)
+    const [error, setError] = useState('')
+
+    const close = () => {
+        setPassword('')
+        setSetupData(null)
+        setError('')
+        onClose()
+    }
+
+    const disable = useMutation({
+        mutationFn: (pw: string) =>
+            api.post<{ totp_enabled: boolean }>('/api/account/totp/disable', {
+                password: pw,
+            }),
+        onSuccess: () => {
+            onChanged()
+            close()
+        },
+        onError: (err: Error) => setError(err.message),
+    })
+
+    const begin = useMutation({
+        mutationFn: () => api.post<SetupResponse>('/api/account/totp/begin'),
+        onSuccess: data => {
+            setError('')
+            setSetupData(data)
+        },
+        onError: (err: Error) => setError(err.message),
+    })
+
+    const confirm = useMutation({
+        mutationFn: (code: string) =>
+            api.post<{ totp_enabled: boolean }>('/api/account/totp/confirm', {
+                code,
+            }),
+        onSuccess: () => {
+            onChanged()
+            close()
+        },
+        onError: (err: Error) => setError(err.message),
+    })
+
+    return (
+        <Sheet
+            open={open}
+            onClose={close}
+            title='Двухфакторка (TOTP)'
+        >
+            {error && (
+                <div className='rounded-card border border-destructive/30 bg-destructive/10 px-4 py-3 text-[14px] text-destructive'>
+                    {error}
+                </div>
+            )}
+
+            {enabled ? (
+                <>
+                    <div className='space-y-2 rounded-card border border-warning/35 bg-warning/10 px-4 py-3.5 text-[13.5px] leading-relaxed text-warning'>
+                        <p className='font-medium'>
+                            «Хе-хе, хе-хе… он сказал &quot;выключить
+                            двухфакторку&quot;! — Заткнись, Баттхед, это круто!
+                            — Ага, круто, особенно когда сосед-хакер или мамкин
+                            сканер подберёт пароль и начнёт крутить твои
+                            маршруты. Хе-хе, это будет отстой.»
+                        </p>
+                        <p className='text-muted-foreground'>
+                            Режим для отчаянных: вход будет только по логину и
+                            паролю. Если панель торчит только в домашней локалке
+                            и пароль нормальный — жми на свой страх и риск.
+                            Огонь, огонь!
+                        </p>
+                    </div>
+
+                    <Group
+                        title='Подтвердите паролем'
+                        footer='В любой момент TOTP можно снова включить здесь же.'
+                    >
+                        <form
+                            className='flex min-h-[52px] items-center'
+                            onSubmit={e => {
+                                e.preventDefault()
+                                if (password) disable.mutate(password)
+                            }}
+                        >
+                            <input
+                                type='password'
+                                value={password}
+                                onChange={e => setPassword(e.target.value)}
+                                placeholder='Текущий пароль от панели'
+                                autoComplete='current-password'
+                                className='min-w-0 flex-1 bg-transparent text-[16px] outline-none placeholder:text-label-tertiary'
+                            />
+                        </form>
+                        <Row
+                            label={
+                                disable.isPending
+                                    ? 'Отключаю…'
+                                    : 'Я отчаянный — отключить TOTP'
+                            }
+                            tone='destructive'
+                            disabled={!password || disable.isPending}
+                            onClick={() => disable.mutate(password)}
+                        />
+                    </Group>
+                </>
+            ) : setupData ? (
+                <TOTPSetup
+                    qrCode={setupData.totp_qr}
+                    secret={setupData.totp_secret}
+                    onConfirm={code => confirm.mutate(code)}
+                    loading={confirm.isPending}
+                />
+            ) : (
+                <Group footer='Сейчас вход в панель работает только по логину и паролю — без TOTP-кода.'>
+                    <Row
+                        label={
+                            begin.isPending
+                                ? 'Генерирую QR-код…'
+                                : 'Включить TOTP обратно'
+                        }
+                        tone='tint'
+                        disabled={begin.isPending}
+                        onClick={() => begin.mutate()}
+                    />
+                </Group>
+            )}
+        </Sheet>
     )
 }

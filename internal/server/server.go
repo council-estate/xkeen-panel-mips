@@ -127,11 +127,14 @@ func (s *Server) Handler() http.Handler {
 			r.Post("/servers/check", handlers.HandleCheckServers)
 			r.Post("/servers/country", handlers.HandleSetCountry)
 
-			// Passkey management
+			// Passkey & TOTP management
 			r.Post("/account/passkey/register/begin", webAuthnHandler.HandleRegisterBegin)
 			r.Post("/account/passkey/register/finish", webAuthnHandler.HandleRegisterFinish)
 			r.Get("/account/passkey", webAuthnHandler.HandlePasskeyList)
 			r.Delete("/account/passkey", webAuthnHandler.HandlePasskeyDelete)
+			r.Post("/account/totp/disable", authHandler.HandleDisableTOTP)
+			r.Post("/account/totp/begin", authHandler.HandleBeginTOTP)
+			r.Post("/account/totp/confirm", authHandler.HandleConfirmTOTP)
 
 			r.Post("/xkeen/restart", handlers.HandleRestart)
 			r.Post("/xkeen/start", handlers.HandleStart)

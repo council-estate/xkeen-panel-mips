@@ -19,6 +19,8 @@ type UserManager struct {
 	mu      sync.RWMutex
 	// Holds the setup data until TOTP is confirmed
 	pendingSetup *models.User
+	// Holds a newly generated TOTP secret while re-enabling TOTP from settings
+	pendingTOTP string
 }
 
 func NewUserManager(dataDir string) *UserManager {
@@ -117,6 +119,53 @@ func (um *UserManager) GetPendingTOTPSecret() string {
 		return ""
 	}
 	return um.pendingSetup.TOTPSecret
+}
+
+// ClearPendingSetupTOTP removes TOTP from the pending account (setup without 2FA).
+func (um *UserManager) ClearPendingSetupTOTP() {
+	um.mu.Lock()
+	defer um.mu.Unlock()
+	if um.pendingSetup != nil {
+		um.pendingSetup.TOTPSecret = ""
+	}
+}
+
+// TOTPEnabled reports whether the active account requires a TOTP code on password login.
+func (um *UserManager) TOTPEnabled() bool {
+	um.mu.RLock()
+	defer um.mu.RUnlock()
+	return um.user != nil && um.user.TOTPSecret != ""
+}
+
+// SetPendingTOTP stores a temporary TOTP secret while the user confirms enabling 2FA.
+func (um *UserManager) SetPendingTOTP(secret string) {
+	um.mu.Lock()
+	defer um.mu.Unlock()
+	um.pendingTOTP = secret
+}
+
+// GetPendingTOTP returns the pending TOTP secret for re-enabling 2FA.
+func (um *UserManager) GetPendingTOTP() string {
+	um.mu.RLock()
+	defer um.mu.RUnlock()
+	return um.pendingTOTP
+}
+
+// SetTOTPSecret updates and persists the account's TOTP secret (empty string disables TOTP).
+func (um *UserManager) SetTOTPSecret(secret string) error {
+	um.mu.Lock()
+	defer um.mu.Unlock()
+	if um.user == nil {
+		return os.ErrNotExist
+	}
+	prev := um.user.TOTPSecret
+	um.user.TOTPSecret = secret
+	if err := um.persistLocked(); err != nil {
+		um.user.TOTPSecret = prev
+		return err
+	}
+	um.pendingTOTP = ""
+	return nil
 }
 
 // HasPendingSetup reports whether setup was started but not finished.

@@ -24,6 +24,7 @@ func (h *AuthHandler) HandleAuthStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"setup_required":  h.userManager.SetupRequired(),
 		"passkey_enabled": h.userManager.HasWebAuthnCredentials(),
+		"totp_enabled":    h.userManager.TOTPEnabled(),
 	})
 }
 
@@ -84,10 +85,14 @@ func (h *AuthHandler) HandleSetupConfirm(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	secret := h.userManager.GetPendingTOTPSecret()
-	if !auth.ValidateTOTP(req.Code, secret) {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "неверный TOTP-код"})
-		return
+	if req.SkipTOTP {
+		h.userManager.ClearPendingSetupTOTP()
+	} else {
+		secret := h.userManager.GetPendingTOTPSecret()
+		if !auth.ValidateTOTP(req.Code, secret) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "неверный TOTP-код"})
+			return
+		}
 	}
 
 	if err := h.userManager.ConfirmSetup(); err != nil {
@@ -121,7 +126,7 @@ func (h *AuthHandler) HandleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 
 	user := h.userManager.GetUser()
-	if !auth.ValidateTOTP(req.TOTPCode, user.TOTPSecret) {
+	if user.TOTPSecret != "" && !auth.ValidateTOTP(req.TOTPCode, user.TOTPSecret) {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "неверный TOTP-код"})
 		return
 	}
@@ -136,6 +141,71 @@ func (h *AuthHandler) HandleLogin(w http.ResponseWriter, r *http.Request) {
 	h.rateLimiter.Reset(strings.TrimSpace(ip))
 
 	writeJSON(w, http.StatusOK, map[string]string{"token": token})
+}
+
+// HandleDisableTOTP — POST /api/account/totp/disable
+func (h *AuthHandler) HandleDisableTOTP(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Password string `json:"password"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "неверный формат запроса"})
+		return
+	}
+	user := h.userManager.GetUser()
+	if user == nil || !h.userManager.CheckPassword(user.Username, req.Password) {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "неверный пароль"})
+		return
+	}
+	if err := h.userManager.SetTOTPSecret(""); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "не удалось сохранить настройки"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"totp_enabled": false})
+}
+
+// HandleBeginTOTP — POST /api/account/totp/begin
+func (h *AuthHandler) HandleBeginTOTP(w http.ResponseWriter, r *http.Request) {
+	user := h.userManager.GetUser()
+	if user == nil {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "пользователь не найден"})
+		return
+	}
+	secret, qrBase64, err := auth.GenerateTOTP(user.Username)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "ошибка генерации TOTP"})
+		return
+	}
+	h.userManager.SetPendingTOTP(secret)
+	writeJSON(w, http.StatusOK, map[string]string{
+		"totp_secret": secret,
+		"totp_qr":     qrBase64,
+	})
+}
+
+// HandleConfirmTOTP — POST /api/account/totp/confirm
+func (h *AuthHandler) HandleConfirmTOTP(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Code string `json:"code"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "неверный формат запроса"})
+		return
+	}
+	secret := h.userManager.GetPendingTOTP()
+	if secret == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "настройка TOTP не начата"})
+		return
+	}
+	if !auth.ValidateTOTP(req.Code, secret) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "неверный TOTP-код"})
+		return
+	}
+	if err := h.userManager.SetTOTPSecret(secret); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "не удалось сохранить настройки"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"totp_enabled": true})
 }
 
 // clientIP identifies a client for rate limiting. X-Forwarded-For is honoured

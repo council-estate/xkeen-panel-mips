@@ -21,6 +21,7 @@ export function SetupPage() {
     const [password, setPassword] = useState('')
     const [confirmPassword, setConfirmPassword] = useState('')
     const [totpData, setTotpData] = useState<SetupResponse | null>(null)
+    const [skipConfirm, setSkipConfirm] = useState(false)
     const [error, setError] = useState('')
 
     const setupMutation = useMutation({
@@ -35,8 +36,8 @@ export function SetupPage() {
     })
 
     const confirmMutation = useMutation({
-        mutationFn: (code: string) =>
-            api.post<{ token: string }>('/api/auth/setup/confirm', { code }),
+        mutationFn: (payload: { code?: string; skip_totp?: boolean }) =>
+            api.post<{ token: string }>('/api/auth/setup/confirm', payload),
         onSuccess: data => {
             setToken(data.token)
             window.location.href = '/'
@@ -145,12 +146,72 @@ export function SetupPage() {
                         )}
 
                         {step === 'totp' && totpData && (
-                            <TOTPSetup
-                                qrCode={totpData.totp_qr}
-                                secret={totpData.totp_secret}
-                                onConfirm={code => confirmMutation.mutate(code)}
-                                loading={confirmMutation.isPending}
-                            />
+                            <div className='space-y-4'>
+                                <TOTPSetup
+                                    qrCode={totpData.totp_qr}
+                                    secret={totpData.totp_secret}
+                                    onConfirm={code =>
+                                        confirmMutation.mutate({ code })
+                                    }
+                                    loading={confirmMutation.isPending}
+                                />
+                                <div className='border-t border-white/10 pt-3'>
+                                    {!skipConfirm ? (
+                                        <button
+                                            type='button'
+                                            onClick={() => setSkipConfirm(true)}
+                                            className='w-full cursor-pointer py-1.5 text-center text-xs text-muted-foreground hover:text-warning'
+                                        >
+                                            Пропустить TOTP (для отчаянных)
+                                        </button>
+                                    ) : (
+                                        <div className='space-y-3 rounded-xl border border-warning/35 bg-warning/10 p-3 text-xs leading-relaxed text-warning'>
+                                            <p>
+                                                «Хе-хе, хе-хе… он сказал
+                                                &quot;без двухфакторки&quot;! —
+                                                Заткнись, Баттхед, это круто! —
+                                                Ага, круто, особенно когда
+                                                мамкин хакер подберёт пароль и
+                                                начнёт крутить твои маршруты.
+                                                Хе-хе, это будет отстой.»
+                                            </p>
+                                            <p className='text-muted-foreground'>
+                                                Если панель живёт только в
+                                                домашней локалке и пароль не
+                                                qwerty123 — жми на свой страх и
+                                                риск. Огонь, огонь!
+                                            </p>
+                                            <div className='flex gap-2'>
+                                                <Button
+                                                    type='button'
+                                                    variant='outline'
+                                                    className='flex-1'
+                                                    onClick={() =>
+                                                        setSkipConfirm(false)
+                                                    }
+                                                >
+                                                    Передумал
+                                                </Button>
+                                                <Button
+                                                    type='button'
+                                                    variant='destructive'
+                                                    className='flex-1'
+                                                    disabled={
+                                                        confirmMutation.isPending
+                                                    }
+                                                    onClick={() =>
+                                                        confirmMutation.mutate({
+                                                            skip_totp: true,
+                                                        })
+                                                    }
+                                                >
+                                                    Войти без TOTP
+                                                </Button>
+                                            </div>
+                                        </div>
+                                    )}
+                                </div>
+                            </div>
                         )}
                     </CardContent>
                 </Card>
