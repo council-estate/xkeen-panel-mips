@@ -46,10 +46,11 @@ func (h *RoutingHandler) HandleGet(w http.ResponseWriter, r *http.Request) {
 		cfg.DomainStrategy = xkeen.CurrentDomainStrategy(rt, top)
 	}
 	writeJSON(w, http.StatusOK, map[string]interface{}{
-		"unavailable": h.unavailable(),
-		"routing":     cfg,
-		"geo_files":   xkeen.GeoDatFiles(rt),
-		"backup":      h.store.BackupInfo(),
+		"unavailable":    h.unavailable(),
+		"routing":        cfg,
+		"geo_files":      xkeen.GeoDatFiles(rt),
+		"backup":         h.store.BackupInfo(),
+		"external_rules": xkeen.ExternalRoutingRules(rt, top),
 	})
 }
 

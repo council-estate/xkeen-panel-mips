@@ -95,3 +95,27 @@ func TestSetManualOutboundRejectsNonVLESS(t *testing.T) {
 		t.Fatal("a non-VLESS server cannot be rendered into an Xray outbound")
 	}
 }
+
+func TestClearPoolOutbounds(t *testing.T) {
+	rt, outboundsPath := pooledConfDir(t)
+	if err := SetManualOutbound(rt, outboundsPath, models.Server{Name: "FI", Protocol: "vless", RawURI: finlandURI}); err != nil {
+		t.Fatalf("SetManualOutbound: %v", err)
+	}
+
+	changed, err := ClearPoolOutbounds(rt, outboundsPath, DefaultPoolSelector)
+	if err != nil {
+		t.Fatalf("ClearPoolOutbounds: %v", err)
+	}
+	if !changed {
+		t.Fatal("expected changed=true")
+	}
+	if got := strings.Join(outboundTags(t, outboundsPath), ","); got != "direct,block" {
+		t.Fatalf("outbounds after clear = %s, want direct,block", got)
+	}
+
+	// Second call is a no-op
+	changed, err = ClearPoolOutbounds(rt, outboundsPath, DefaultPoolSelector)
+	if err != nil || changed {
+		t.Fatalf("second ClearPoolOutbounds = (%v, %v), want (false, nil)", changed, err)
+	}
+}

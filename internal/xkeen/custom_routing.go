@@ -27,10 +27,68 @@ var routingFileMu sync.Mutex
 
 var defaultRouteOrder = []string{RouteBlock, RouteDirect, RouteProxy}
 
-// RoutingGroup holds domain and IP/CIDR matchers for one routing target (direct, proxy, or block).
-type RoutingGroup struct {
+// RoutingNamedGroup holds a user-named subgroup of domain and IP/CIDR rules
+// inside direct, proxy, or block (for example "Банки", "PoE 2", "Кино").
+type RoutingNamedGroup struct {
+	Name    string   `json:"name"`
 	Domains []string `json:"domains"`
 	IPs     []string `json:"ips"`
+}
+
+// RoutingGroup holds domain and IP/CIDR matchers for one routing target (direct, proxy, or block),
+// plus optional user-named subgroups that are flattened into the same Xray rule.
+type RoutingGroup struct {
+	Domains []string            `json:"domains"`
+	IPs     []string            `json:"ips"`
+	Groups  []RoutingNamedGroup `json:"groups,omitempty"`
+}
+
+func (g RoutingGroup) count() int {
+	n := len(g.Domains) + len(g.IPs)
+	for _, sub := range g.Groups {
+		n += len(sub.Domains) + len(sub.IPs)
+	}
+	return n
+}
+
+func (g RoutingGroup) allDomains() []string {
+	seen := map[string]bool{}
+	out := make([]string, 0, len(g.Domains))
+	for _, d := range g.Domains {
+		if !seen[d] {
+			seen[d] = true
+			out = append(out, d)
+		}
+	}
+	for _, sub := range g.Groups {
+		for _, d := range sub.Domains {
+			if !seen[d] {
+				seen[d] = true
+				out = append(out, d)
+			}
+		}
+	}
+	return out
+}
+
+func (g RoutingGroup) allIPs() []string {
+	seen := map[string]bool{}
+	out := make([]string, 0, len(g.IPs))
+	for _, ip := range g.IPs {
+		if !seen[ip] {
+			seen[ip] = true
+			out = append(out, ip)
+		}
+	}
+	for _, sub := range g.Groups {
+		for _, ip := range sub.IPs {
+			if !seen[ip] {
+				seen[ip] = true
+				out = append(out, ip)
+			}
+		}
+	}
+	return out
 }
 
 // CustomRouting is the user-managed routing configuration persisted in data/routing.json
@@ -46,9 +104,7 @@ type CustomRouting struct {
 
 // RuleCount returns the total number of domain and IP rules across all three groups.
 func (c CustomRouting) RuleCount() int {
-	return len(c.Direct.Domains) + len(c.Direct.IPs) +
-		len(c.Proxy.Domains) + len(c.Proxy.IPs) +
-		len(c.Block.Domains) + len(c.Block.IPs)
+	return c.Direct.count() + c.Proxy.count() + c.Block.count()
 }
 
 // RoutingBackup stores the previous CustomRouting snapshot saved right before an update.
@@ -222,12 +278,23 @@ func equalCustomRouting(a, b CustomRouting) bool {
 		return false
 	}
 	return equalStringSlices(a.Order, b.Order) &&
-		equalStringSlices(a.Direct.Domains, b.Direct.Domains) &&
-		equalStringSlices(a.Direct.IPs, b.Direct.IPs) &&
-		equalStringSlices(a.Proxy.Domains, b.Proxy.Domains) &&
-		equalStringSlices(a.Proxy.IPs, b.Proxy.IPs) &&
-		equalStringSlices(a.Block.Domains, b.Block.Domains) &&
-		equalStringSlices(a.Block.IPs, b.Block.IPs)
+		equalRoutingGroup(a.Direct, b.Direct) &&
+		equalRoutingGroup(a.Proxy, b.Proxy) &&
+		equalRoutingGroup(a.Block, b.Block)
+}
+
+func equalRoutingGroup(a, b RoutingGroup) bool {
+	if !equalStringSlices(a.Domains, b.Domains) || !equalStringSlices(a.IPs, b.IPs) || len(a.Groups) != len(b.Groups) {
+		return false
+	}
+	for i := range a.Groups {
+		if a.Groups[i].Name != b.Groups[i].Name ||
+			!equalStringSlices(a.Groups[i].Domains, b.Groups[i].Domains) ||
+			!equalStringSlices(a.Groups[i].IPs, b.Groups[i].IPs) {
+			return false
+		}
+	}
+	return true
 }
 
 func equalStringSlices(a, b []string) bool {
@@ -242,23 +309,32 @@ func equalStringSlices(a, b []string) bool {
 	return true
 }
 
+func cloneRoutingGroup(g RoutingGroup) RoutingGroup {
+	out := RoutingGroup{
+		Domains: append([]string(nil), g.Domains...),
+		IPs:     append([]string(nil), g.IPs...),
+	}
+	if len(g.Groups) > 0 {
+		out.Groups = make([]RoutingNamedGroup, len(g.Groups))
+		for i, sub := range g.Groups {
+			out.Groups[i] = RoutingNamedGroup{
+				Name:    sub.Name,
+				Domains: append([]string(nil), sub.Domains...),
+				IPs:     append([]string(nil), sub.IPs...),
+			}
+		}
+	}
+	return out
+}
+
 func cloneCustomRouting(c CustomRouting) CustomRouting {
 	return CustomRouting{
 		Order:          append([]string(nil), c.Order...),
 		DomainStrategy: c.DomainStrategy,
 		BlockQUIC:      c.BlockQUIC,
-		Direct: RoutingGroup{
-			Domains: append([]string(nil), c.Direct.Domains...),
-			IPs:     append([]string(nil), c.Direct.IPs...),
-		},
-		Proxy: RoutingGroup{
-			Domains: append([]string(nil), c.Proxy.Domains...),
-			IPs:     append([]string(nil), c.Proxy.IPs...),
-		},
-		Block: RoutingGroup{
-			Domains: append([]string(nil), c.Block.Domains...),
-			IPs:     append([]string(nil), c.Block.IPs...),
-		},
+		Direct:         cloneRoutingGroup(c.Direct),
+		Proxy:          cloneRoutingGroup(c.Proxy),
+		Block:          cloneRoutingGroup(c.Block),
 	}
 }
 
@@ -372,7 +448,81 @@ func normalizeGroup(g RoutingGroup, label string) (RoutingGroup, error) {
 		ips = append(ips, val)
 	}
 
-	return RoutingGroup{Domains: domains, IPs: ips}, nil
+	var groups []RoutingNamedGroup
+	groupIdx := map[string]int{}
+	for _, sub := range g.Groups {
+		name := strings.TrimSpace(sub.Name)
+		if name == "" {
+			// Fold unnamed subgroup entries into top-level domains/IPs
+			for _, raw := range sub.Domains {
+				val, err := validateDomainRule(raw)
+				if err != nil {
+					return RoutingGroup{}, fmt.Errorf("%s: %w", label, err)
+				}
+				if val != "" && !seenDom[val] {
+					seenDom[val] = true
+					domains = append(domains, val)
+				}
+			}
+			for _, raw := range sub.IPs {
+				val, err := validateIPRule(raw)
+				if err != nil {
+					return RoutingGroup{}, fmt.Errorf("%s: %w", label, err)
+				}
+				if val != "" && !seenIP[val] {
+					seenIP[val] = true
+					ips = append(ips, val)
+				}
+			}
+			continue
+		}
+
+		key := strings.ToLower(name)
+		idx, exists := groupIdx[key]
+		if !exists {
+			idx = len(groups)
+			groupIdx[key] = idx
+			groups = append(groups, RoutingNamedGroup{
+				Name:    name,
+				Domains: []string{},
+				IPs:     []string{},
+			})
+		}
+
+		subSeenDom := map[string]bool{}
+		for _, d := range groups[idx].Domains {
+			subSeenDom[d] = true
+		}
+		for _, raw := range sub.Domains {
+			val, err := validateDomainRule(raw)
+			if err != nil {
+				return RoutingGroup{}, fmt.Errorf("%s (%s): %w", label, name, err)
+			}
+			if val == "" || subSeenDom[val] {
+				continue
+			}
+			subSeenDom[val] = true
+			groups[idx].Domains = append(groups[idx].Domains, val)
+		}
+
+		subSeenIP := map[string]bool{}
+		for _, ip := range groups[idx].IPs {
+			subSeenIP[ip] = true
+		}
+		for _, raw := range sub.IPs {
+			val, err := validateIPRule(raw)
+			if err != nil {
+				return RoutingGroup{}, fmt.Errorf("%s (%s): %w", label, name, err)
+			}
+			if val == "" || subSeenIP[val] {
+				continue
+			}
+			subSeenIP[val] = true
+			groups[idx].IPs = append(groups[idx].IPs, val)
+		}
+	}
+
+	return RoutingGroup{Domains: domains, IPs: ips, Groups: groups}, nil
 }
 
 var extGeoRe = regexp.MustCompile(`^ext:[A-Za-z0-9._-]+:[A-Za-z0-9_@!-]+$`)
@@ -677,12 +827,123 @@ func buildCustomRules(cfg CustomRouting, inboundTags []interface{}, proxyKey, pr
 
 	for _, action := range order {
 		g := cfg.group(action)
-		if len(g.Domains) > 0 {
-			out = append(out, makeRule(action, "domain", "domain", g.Domains))
+		if domains := g.allDomains(); len(domains) > 0 {
+			out = append(out, makeRule(action, "domain", "domain", domains))
 		}
-		if len(g.IPs) > 0 {
-			out = append(out, makeRule(action, "ip", "ip", g.IPs))
+		if ips := g.allIPs(); len(ips) > 0 {
+			out = append(out, makeRule(action, "ip", "ip", ips))
 		}
+	}
+	return out
+}
+
+// ExternalRoutingRule represents a read-only routing rule present in 05_routing.json
+// that is not managed by the panel's own "Маршруты" editor (e.g. manual rules,
+// rules from another panel, Sites tab rules, local networks, or default RU/BY rules).
+type ExternalRoutingRule struct {
+	Index       int      `json:"index"`
+	Action      string   `json:"action"` // "direct" | "proxy" | "block"
+	Target      string   `json:"target"`
+	Kind        string   `json:"kind"` // "site" | "local" | "force_proxy" | "default" | "external"
+	Label       string   `json:"label"`
+	RuleTag     string   `json:"rule_tag,omitempty"`
+	Domains     []string `json:"domains,omitempty"`
+	IPs         []string `json:"ips,omitempty"`
+	Network     string   `json:"network,omitempty"`
+	Port        string   `json:"port,omitempty"`
+	Protocol    []string `json:"protocol,omitempty"`
+	InboundTags []string `json:"inbound_tags,omitempty"`
+}
+
+// ExternalRoutingRules reads non-panel routing rules from Xray's active routing file
+// so the user can see manual or third-party rules alongside their panel rules.
+func ExternalRoutingRules(rt Runtime, top Topology) []ExternalRoutingRule {
+	if rt.Core != CoreXray {
+		return []ExternalRoutingRule{}
+	}
+	targetKey, targetVal, ok := probeTarget(top)
+	if !ok {
+		return []ExternalRoutingRule{}
+	}
+	routingFileMu.Lock()
+	doc, err := findRoutingDoc(rt, ruleTargets(targetKey, targetVal))
+	routingFileMu.Unlock()
+	if err != nil {
+		return []ExternalRoutingRule{}
+	}
+	return extractExternalRules(asSlice(doc.routing["rules"]))
+}
+
+func extractExternalRules(rawRules []interface{}) []ExternalRoutingRule {
+	out := make([]ExternalRoutingRule, 0)
+	for i, raw := range rawRules {
+		rule, ok := raw.(map[string]interface{})
+		if !ok || isProbeRule(rule) || isCustomRoutingRule(rule) {
+			continue
+		}
+
+		outbound, _ := rule["outboundTag"].(string)
+		balancer, _ := rule["balancerTag"].(string)
+		ruleTag, _ := rule["ruleTag"].(string)
+		if outbound == "" && balancer == "" {
+			continue
+		}
+
+		action := RouteProxy
+		target := outbound
+		if balancer != "" {
+			action = RouteProxy
+			target = balancer + " (пул)"
+		} else {
+			switch strings.ToLower(outbound) {
+			case "direct", "freedom":
+				action = RouteDirect
+			case "block", "blackhole":
+				action = RouteBlock
+			default:
+				action = RouteProxy
+			}
+		}
+
+		kind := "external"
+		label := "Внешнее / ручное правило"
+		switch {
+		case isForceProxyRule(rule):
+			kind = "force_proxy"
+			label = "Политика force-proxy"
+		case isSiteRule(rule):
+			kind = "site"
+			label = "Вкладка «Сайты»"
+		case isLocalDirectRule(rule):
+			kind = "local"
+			label = "Локальные сети роутера"
+		case isCatchAllRule(rule):
+			kind = "default"
+			label = "По умолчанию (весь остальной трафик)"
+		}
+
+		netStr, _ := rule["network"].(string)
+		portStr := ""
+		if p, ok := rule["port"].(string); ok {
+			portStr = p
+		} else if pf, ok := rule["port"].(float64); ok {
+			portStr = fmt.Sprintf("%.0f", pf)
+		}
+
+		out = append(out, ExternalRoutingRule{
+			Index:       i + 1,
+			Action:      action,
+			Target:      target,
+			Kind:        kind,
+			Label:       label,
+			RuleTag:     ruleTag,
+			Domains:     stringsOf(rule["domain"]),
+			IPs:         stringsOf(rule["ip"]),
+			Network:     netStr,
+			Port:        portStr,
+			Protocol:    stringsOf(rule["protocol"]),
+			InboundTags: stringsOf(rule["inboundTag"]),
+		})
 	}
 	return out
 }

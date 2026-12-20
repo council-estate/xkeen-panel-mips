@@ -5,6 +5,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"xkeen-panel/internal/models"
 )
@@ -217,6 +218,44 @@ func SyncPool(rt Runtime, outboundsPath string, servers []models.Server, state P
 	config["outbounds"] = append(nodes, serviceOutbounds(outbounds)...)
 
 	return applyConfigs(rt, map[string]map[string]interface{}{outboundsPath: config})
+}
+
+// ClearPoolOutbounds removes all subscription-managed outbounds (tags with the pool
+// selector prefix such as "sub-" and the "manual" slot) from 04_outbounds.json when
+// no subscriptions remain, preserving direct/block and any user-defined outbounds.
+func ClearPoolOutbounds(rt Runtime, outboundsPath, selector string) (bool, error) {
+	if selector == "" {
+		selector = DefaultPoolSelector
+	}
+	config, err := ReadOutboundsConfig(outboundsPath)
+	if err != nil {
+		return false, err
+	}
+	outbounds, ok := config["outbounds"].([]interface{})
+	if !ok {
+		return false, nil
+	}
+
+	kept := make([]interface{}, 0, len(outbounds))
+	removed := 0
+	for _, raw := range outbounds {
+		if ob, ok := raw.(map[string]interface{}); ok {
+			tag, _ := ob["tag"].(string)
+			if strings.HasPrefix(tag, selector) || tag == ManualTag {
+				removed++
+				continue
+			}
+		}
+		kept = append(kept, raw)
+	}
+	if removed == 0 {
+		return false, nil
+	}
+	config["outbounds"] = kept
+	if err := applyConfigs(rt, map[string]map[string]interface{}{outboundsPath: config}); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // applyConfigs writes several config files and validates them together, since

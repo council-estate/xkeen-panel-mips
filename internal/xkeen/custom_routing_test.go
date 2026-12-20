@@ -247,3 +247,57 @@ func TestDomainStrategyNormalizationAndApply(t *testing.T) {
 		t.Fatalf("routing.domainStrategy = %v, want IPOnDemand", got)
 	}
 }
+
+func TestRoutingNamedGroupsAndExternalRules(t *testing.T) {
+	in := CustomRouting{
+		Order: []string{RouteBlock, RouteDirect, RouteProxy},
+		Direct: RoutingGroup{
+			Domains: []string{"example.ru"},
+			IPs:     []string{},
+			Groups: []RoutingNamedGroup{
+				{
+					Name:    "PoE 2",
+					Domains: []string{"mos.login.pathofexile2.com", "keyword:pathofexile2"},
+					IPs:     []string{"134.168.255.9", "134.168.255.10"},
+				},
+			},
+		},
+	}
+	norm, err := NormalizeCustomRouting(in)
+	if err != nil {
+		t.Fatalf("NormalizeCustomRouting: %v", err)
+	}
+	if norm.RuleCount() != 5 {
+		t.Fatalf("RuleCount() = %d, want 5", norm.RuleCount())
+	}
+	if len(norm.Direct.Groups) != 1 || norm.Direct.Groups[0].Name != "PoE 2" {
+		t.Fatalf("unexpected groups: %+v", norm.Direct.Groups)
+	}
+
+	rules := buildCustomRules(norm, []interface{}{"tproxy"}, "balancerTag", "balancer")
+	if len(rules) != 2 {
+		t.Fatalf("expected 2 flattened rules (domain + ip), got %d", len(rules))
+	}
+	if got := len(stringsOf(rules[0].(map[string]interface{})["domain"])); got != 3 {
+		t.Fatalf("flattened domains = %d, want 3", got)
+	}
+	if got := len(stringsOf(rules[1].(map[string]interface{})["ip"])); got != 2 {
+		t.Fatalf("flattened ips = %d, want 2", got)
+	}
+
+	// External rules extraction skips panel-probe and panel-route-*, keeps manual/local/default rules
+	sample := []interface{}{
+		map[string]interface{}{"inboundTag": []interface{}{"panel-probe"}, "balancerTag": "balancer"},
+		map[string]interface{}{"inboundTag": []interface{}{"redirect", "tproxy"}, "ip": []interface{}{"10.0.0.0/8"}, "outboundTag": "direct"},
+		map[string]interface{}{"ruleTag": "panel-route-direct-domain", "domain": []interface{}{"domain:a.ru"}, "outboundTag": "direct"},
+		map[string]interface{}{"inboundTag": []interface{}{"redirect", "tproxy"}, "domain": []interface{}{"domain:ru", "ext:geosite_v2fly.dat:category-ru"}, "outboundTag": "direct"},
+		map[string]interface{}{"inboundTag": []interface{}{"redirect", "tproxy"}, "balancerTag": "balancer"},
+	}
+	ext := extractExternalRules(sample)
+	if len(ext) != 3 {
+		t.Fatalf("extractExternalRules = %d, want 3: %+v", len(ext), ext)
+	}
+	if ext[0].Kind != "local" || ext[1].Kind != "external" || ext[2].Kind != "default" {
+		t.Fatalf("unexpected external kinds: %+v", ext)
+	}
+}

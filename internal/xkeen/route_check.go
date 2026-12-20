@@ -29,16 +29,24 @@ type RouteCheckIPResult struct {
 	Match RouteCheckMatch `json:"match"`
 }
 
+// RouteCheckNameResult shows a related hostname discovered via CNAME (for domains) or PTR (for IPs).
+type RouteCheckNameResult struct {
+	Name  string          `json:"name"`
+	Kind  string          `json:"kind"` // "cname" | "ptr"
+	Match RouteCheckMatch `json:"match"`
+}
+
 // RouteCheckResult is the complete routing simulation report returned by POST /api/routing/check.
 type RouteCheckResult struct {
-	Query          string               `json:"query"`
-	Kind           string               `json:"kind"` // "domain" | "ip" | "cidr"
-	DomainStrategy string               `json:"domain_strategy"`
-	SimulatedDraft bool                 `json:"simulated_draft"`
-	Verdict        RouteCheckMatch      `json:"verdict"`
-	ResolvedIPs    []RouteCheckIPResult `json:"resolved_ips,omitempty"`
-	DNSNote        string               `json:"dns_note,omitempty"`
-	Warnings       []string             `json:"warnings,omitempty"`
+	Query          string                 `json:"query"`
+	Kind           string                 `json:"kind"` // "domain" | "ip" | "cidr"
+	DomainStrategy string                 `json:"domain_strategy"`
+	SimulatedDraft bool                   `json:"simulated_draft"`
+	Verdict        RouteCheckMatch        `json:"verdict"`
+	ResolvedIPs    []RouteCheckIPResult   `json:"resolved_ips,omitempty"`
+	ResolvedNames  []RouteCheckNameResult `json:"resolved_names,omitempty"`
+	DNSNote        string                 `json:"dns_note,omitempty"`
+	Warnings       []string               `json:"warnings,omitempty"`
 }
 
 // CheckRoute simulates how XKeen (ip_exclude.lst) and Xray (05_routing.json +
@@ -119,16 +127,32 @@ func CheckRoute(ctx context.Context, rt Runtime, top Topology, rawQuery string, 
 				eval.addWarning(fmt.Sprintf("Правило (%s) покрывает только часть проверяемой подсети %s", matchedCIDR.String(), query))
 			}
 		}
+		if kind == "ip" && queryIP != nil {
+			for _, ptr := range lookupPTRNames(ctx, queryIP.String()) {
+				res.ResolvedNames = append(res.ResolvedNames, RouteCheckNameResult{
+					Name:  ptr,
+					Kind:  "ptr",
+					Match: eval.evalDomain(ptr, strategy, []net.IP{queryIP}),
+				})
+			}
+		}
 		res.Verdict = match
 		res.Warnings = eval.warnings
 		return res, nil
 	}
 
 	// Domain query: resolve DNS on the router (best-effort) so we can check
-	// XKeen ip_exclude.lst, IPOnDemand/IPIfNonMatch, and warn on domain/IP divergence.
+	// XKeen ip_exclude.lst, IPOnDemand/IPIfNonMatch, CNAMEs, and warn on domain/IP divergence.
 	ips, dnsErr := lookupDomainIPs(ctx, query)
 	if dnsErr != nil {
 		res.DNSNote = "DNS не резолвится на роутере — проверены только доменные правила"
+	}
+	if cname := lookupCNAME(ctx, query); cname != "" {
+		res.ResolvedNames = append(res.ResolvedNames, RouteCheckNameResult{
+			Name:  cname,
+			Kind:  "cname",
+			Match: eval.evalDomain(cname, strategy, ips),
+		})
 	}
 
 	var ipResults []RouteCheckIPResult
@@ -265,6 +289,39 @@ func lookupDomainIPs(ctx context.Context, domain string) ([]net.IP, error) {
 		}
 	}
 	return out, nil
+}
+
+func lookupCNAME(ctx context.Context, domain string) string {
+	cname, err := net.DefaultResolver.LookupCNAME(ctx, domain)
+	if err != nil {
+		return ""
+	}
+	cname = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(cname), "."))
+	if cname == "" || strings.EqualFold(cname, domain) {
+		return ""
+	}
+	return cname
+}
+
+func lookupPTRNames(ctx context.Context, ip string) []string {
+	names, err := net.DefaultResolver.LookupAddr(ctx, ip)
+	if err != nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	out := make([]string, 0, len(names))
+	for _, raw := range names {
+		name := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(raw), "."))
+		if name == "" || seen[name] {
+			continue
+		}
+		seen[name] = true
+		out = append(out, name)
+		if len(out) >= 5 {
+			break
+		}
+	}
+	return out
 }
 
 type excludedIPRange struct {

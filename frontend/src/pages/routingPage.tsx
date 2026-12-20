@@ -6,6 +6,7 @@ import {
     IconArrowUp,
     IconBan,
     IconCheck,
+    IconChevronRight,
     IconCopy,
     IconDownload,
     IconHistory,
@@ -32,10 +33,12 @@ import { cn } from '@/lib/utils'
 import type {
     CustomRouting,
     DomainStrategy,
+    ExternalRoutingRule,
     RouteAction,
     RouteCheckResult,
     RoutingBackupInfo,
     RoutingGroup,
+    RoutingNamedGroup,
     RoutingResponse,
     Status,
 } from '@/types'
@@ -141,28 +144,41 @@ const DEFAULT_ROUTING: CustomRouting = {
     block: { domains: [], ips: [] },
 }
 
+function cloneGroup(g?: RoutingGroup): RoutingGroup {
+    const out: RoutingGroup = {
+        domains: [...(g?.domains ?? [])],
+        ips: [...(g?.ips ?? [])],
+    }
+    if (g?.groups && g.groups.length > 0) {
+        out.groups = g.groups.map(sub => ({
+            name: sub.name,
+            domains: [...(sub.domains ?? [])],
+            ips: [...(sub.ips ?? [])],
+        }))
+    }
+    return out
+}
+
 function cloneRouting(r: CustomRouting): CustomRouting {
     return {
         order: [...r.order],
         domain_strategy: normalizeStrategy(r.domain_strategy) ?? 'AsIs',
         block_quic: !!r.block_quic,
-        direct: {
-            domains: [...(r.direct?.domains ?? [])],
-            ips: [...(r.direct?.ips ?? [])],
-        },
-        proxy: {
-            domains: [...(r.proxy?.domains ?? [])],
-            ips: [...(r.proxy?.ips ?? [])],
-        },
-        block: {
-            domains: [...(r.block?.domains ?? [])],
-            ips: [...(r.block?.ips ?? [])],
-        },
+        direct: cloneGroup(r.direct),
+        proxy: cloneGroup(r.proxy),
+        block: cloneGroup(r.block),
     }
 }
 
-function groupCount(g: RoutingGroup) {
-    return (g?.domains?.length ?? 0) + (g?.ips?.length ?? 0)
+function groupCount(g?: RoutingGroup): number {
+    if (!g) return 0
+    let n = (g.domains?.length ?? 0) + (g.ips?.length ?? 0)
+    if (g.groups) {
+        for (const sub of g.groups) {
+            n += (sub.domains?.length ?? 0) + (sub.ips?.length ?? 0)
+        }
+    }
+    return n
 }
 
 const MAX_IMPORT_BYTES = 1024 * 1024
@@ -188,18 +204,9 @@ function serializeRouting(r: CustomRouting): string {
         order: [...r.order],
         domain_strategy: normalizeStrategy(r.domain_strategy) ?? 'AsIs',
         block_quic: !!r.block_quic,
-        direct: {
-            domains: [...(r.direct?.domains ?? [])],
-            ips: [...(r.direct?.ips ?? [])],
-        },
-        proxy: {
-            domains: [...(r.proxy?.domains ?? [])],
-            ips: [...(r.proxy?.ips ?? [])],
-        },
-        block: {
-            domains: [...(r.block?.domains ?? [])],
-            ips: [...(r.block?.ips ?? [])],
-        },
+        direct: cloneGroup(r.direct),
+        proxy: cloneGroup(r.proxy),
+        block: cloneGroup(r.block),
     }
     return JSON.stringify(payload, null, 2) + '\n'
 }
@@ -289,7 +296,38 @@ function parseImportedGroup(
     if (!domains.ok) return domains
     const ips = parseStringList(raw.ips, `${name}.ips`)
     if (!ips.ok) return ips
-    return { ok: true, group: { domains: domains.values, ips: ips.values } }
+    let groups: RoutingNamedGroup[] | undefined
+    if (raw.groups !== undefined && raw.groups !== null) {
+        if (!Array.isArray(raw.groups)) {
+            return {
+                ok: false,
+                error: `Поле ${name}.groups должно быть массивом групп`,
+            }
+        }
+        groups = []
+        for (let i = 0; i < raw.groups.length; i++) {
+            const sub = raw.groups[i]
+            if (!isPlainObject(sub) || typeof sub.name !== 'string') {
+                return {
+                    ok: false,
+                    error: `Группа #${i + 1} в ${name}.groups должна иметь поле name`,
+                }
+            }
+            const subName = sub.name.trim()
+            if (!subName) continue
+            const sd = parseStringList(sub.domains, `${name}.groups[${i}].domains`)
+            if (!sd.ok) return sd
+            const si = parseStringList(sub.ips, `${name}.groups[${i}].ips`)
+            if (!si.ok) return si
+            groups.push({ name: subName, domains: sd.values, ips: si.values })
+        }
+    }
+    return {
+        ok: true,
+        group: groups && groups.length > 0
+            ? { domains: domains.values, ips: ips.values, groups }
+            : { domains: domains.values, ips: ips.values },
+    }
 }
 
 function parseImportedRouting(raw: string): ParsedImport {
@@ -500,6 +538,7 @@ export function RoutingPage() {
     const backup = query.data?.backup ?? null
     const unavailable = query.data?.unavailable ?? ''
     const geoFiles = query.data?.geo_files ?? []
+    const externalRules = query.data?.external_rules ?? []
 
     const [draft, setDraft] = useState<CustomRouting>(DEFAULT_ROUTING)
     const [savedFlash, setSavedFlash] = useState(false)
@@ -632,22 +671,67 @@ export function RoutingPage() {
     const addRules = (
         action: RouteAction,
         entries: { domains: string[]; ips: string[] },
+        groupName?: string,
     ) => {
         setError('')
         setDraft(prev => {
-            const cur = prev[action]
-            const nextDomains = [...cur.domains]
-            for (const d of entries.domains) {
-                if (!nextDomains.includes(d)) nextDomains.push(d)
+            const next = cloneRouting(prev)
+            const cur = next[action]
+            const targetGroup = groupName?.trim()
+            if (targetGroup) {
+                const groups = cur.groups ? [...cur.groups] : []
+                let idx = groups.findIndex(
+                    g => g.name.toLowerCase() === targetGroup.toLowerCase(),
+                )
+                if (idx === -1) {
+                    groups.push({ name: targetGroup, domains: [], ips: [] })
+                    idx = groups.length - 1
+                }
+                const sub = groups[idx]
+                for (const d of entries.domains) {
+                    if (!sub.domains.includes(d)) sub.domains.push(d)
+                }
+                for (const ip of entries.ips) {
+                    if (!sub.ips.includes(ip)) sub.ips.push(ip)
+                }
+                cur.groups = groups
+            } else {
+                for (const d of entries.domains) {
+                    if (!cur.domains.includes(d)) cur.domains.push(d)
+                }
+                for (const ip of entries.ips) {
+                    if (!cur.ips.includes(ip)) cur.ips.push(ip)
+                }
             }
-            const nextIPs = [...cur.ips]
-            for (const ip of entries.ips) {
-                if (!nextIPs.includes(ip)) nextIPs.push(ip)
+            return next
+        })
+    }
+
+    const createGroup = (action: RouteAction, name: string) => {
+        const trimmed = name.trim()
+        if (!trimmed) return
+        setError('')
+        setDraft(prev => {
+            const next = cloneRouting(prev)
+            const cur = next[action]
+            const groups = cur.groups ? [...cur.groups] : []
+            if (!groups.some(g => g.name.toLowerCase() === trimmed.toLowerCase())) {
+                groups.push({ name: trimmed, domains: [], ips: [] })
             }
-            return {
-                ...prev,
-                [action]: { domains: nextDomains, ips: nextIPs },
-            }
+            cur.groups = groups
+            return next
+        })
+    }
+
+    const deleteGroup = (action: RouteAction, groupName: string) => {
+        setError('')
+        setDraft(prev => {
+            const next = cloneRouting(prev)
+            const cur = next[action]
+            if (!cur.groups) return next
+            const remaining = cur.groups.filter(g => g.name !== groupName)
+            cur.groups = remaining.length > 0 ? remaining : undefined
+            return next
         })
     }
 
@@ -655,15 +739,26 @@ export function RoutingPage() {
         action: RouteAction,
         bucket: 'domains' | 'ips',
         value: string,
+        groupName?: string,
     ) => {
         setError('')
-        setDraft(prev => ({
-            ...prev,
-            [action]: {
-                ...prev[action],
-                [bucket]: prev[action][bucket].filter(x => x !== value),
-            },
-        }))
+        setDraft(prev => {
+            const next = cloneRouting(prev)
+            const cur = next[action]
+            if (groupName && cur.groups) {
+                cur.groups = cur.groups.map(sub =>
+                    sub.name === groupName
+                        ? {
+                              ...sub,
+                              [bucket]: sub[bucket].filter(x => x !== value),
+                          }
+                        : sub,
+                )
+            } else {
+                cur[bucket] = cur[bucket].filter(x => x !== value)
+            }
+            return next
+        })
     }
 
     const handleCopyExport = async () => {
@@ -690,18 +785,9 @@ export function RoutingPage() {
                 block_quic: parsed.hasBlockQuic
                     ? !!parsed.routing.block_quic
                     : !!prev.block_quic,
-                direct: {
-                    domains: [...parsed.routing.direct.domains],
-                    ips: [...parsed.routing.direct.ips],
-                },
-                proxy: {
-                    domains: [...parsed.routing.proxy.domains],
-                    ips: [...parsed.routing.proxy.ips],
-                },
-                block: {
-                    domains: [...parsed.routing.block.domains],
-                    ips: [...parsed.routing.block.ips],
-                },
+                direct: cloneGroup(parsed.routing.direct),
+                proxy: cloneGroup(parsed.routing.proxy),
+                block: cloneGroup(parsed.routing.block),
             }))
             setImportNotice(
                 `Загружено правил: ${parsed.count} (режим «Заменить») — нажмите «Применить», чтобы сохранить в Xray`,
@@ -723,6 +809,29 @@ export function RoutingPage() {
                     next[action].ips.push(ip)
                     added++
                 }
+            }
+            for (const sub of parsed.routing[action].groups ?? []) {
+                const groups = next[action].groups ?? []
+                let target = groups.find(
+                    g => g.name.toLowerCase() === sub.name.toLowerCase(),
+                )
+                if (!target) {
+                    target = { name: sub.name, domains: [], ips: [] }
+                    groups.push(target)
+                }
+                for (const d of sub.domains) {
+                    if (!target.domains.includes(d)) {
+                        target.domains.push(d)
+                        added++
+                    }
+                }
+                for (const ip of sub.ips) {
+                    if (!target.ips.includes(ip)) {
+                        target.ips.push(ip)
+                        added++
+                    }
+                }
+                next[action].groups = groups
             }
         }
         setDraft(next)
@@ -816,11 +925,23 @@ export function RoutingPage() {
                     <RouteChecker
                         draft={draft}
                         dirty={dirty}
-                        onQuickAdd={(action, query, kind) => {
-                            const entries: RoutingGroup =
-                                kind === 'domain'
-                                    ? { domains: [`domain:${query}`], ips: [] }
-                                    : { domains: [], ips: [query] }
+                        onQuickAdd={(action, targets) => {
+                            const entries: RoutingGroup = {
+                                domains: [],
+                                ips: [],
+                            }
+                            for (const t of targets) {
+                                if (t.kind === 'domain') {
+                                    const val = `domain:${t.value}`
+                                    if (!entries.domains.includes(val)) {
+                                        entries.domains.push(val)
+                                    }
+                                } else {
+                                    if (!entries.ips.includes(t.value)) {
+                                        entries.ips.push(t.value)
+                                    }
+                                }
+                            }
                             const next = cloneRouting(draft)
                             for (const other of ALL_ACTIONS) {
                                 if (other === action) continue
@@ -830,6 +951,19 @@ export function RoutingPage() {
                                 next[other].ips = next[other].ips.filter(
                                     ip => !entries.ips.includes(ip),
                                 )
+                                if (next[other].groups) {
+                                    next[other].groups = next[other].groups.map(
+                                        sub => ({
+                                            ...sub,
+                                            domains: sub.domains.filter(
+                                                d => !entries.domains.includes(d),
+                                            ),
+                                            ips: sub.ips.filter(
+                                                ip => !entries.ips.includes(ip),
+                                            ),
+                                        }),
+                                    )
+                                }
                             }
                             for (const d of entries.domains) {
                                 if (!next[action].domains.includes(d)) {
@@ -842,8 +976,12 @@ export function RoutingPage() {
                                 }
                             }
                             setDraft(next)
+                            const label =
+                                targets.length === 1
+                                    ? targets[0].value
+                                    : `${targets.length} адресов`
                             setImportNotice(
-                                `Добавлено ${query} в ${ACTION_META[action].title} — нажмите «Применить», чтобы сохранить в Xray`,
+                                `Добавлено ${label} в ${ACTION_META[action].title} — нажмите «Применить», чтобы сохранить в Xray`,
                             )
                             return next
                         }}
@@ -1086,13 +1224,25 @@ export function RoutingPage() {
                                 priority={idx + 1}
                                 group={draft[action]}
                                 geoFiles={geoFiles}
-                                onAdd={entries => addRules(action, entries)}
-                                onRemove={(bucket, value) =>
-                                    removeRule(action, bucket, value)
+                                onAdd={(entries, groupName) =>
+                                    addRules(action, entries, groupName)
+                                }
+                                onRemove={(bucket, value, groupName) =>
+                                    removeRule(action, bucket, value, groupName)
+                                }
+                                onCreateGroup={name =>
+                                    createGroup(action, name)
+                                }
+                                onDeleteGroup={name =>
+                                    deleteGroup(action, name)
                                 }
                             />
                         ))}
                     </div>
+
+                    {externalRules.length > 0 && (
+                        <ExternalRulesSection rules={externalRules} />
+                    )}
 
                     {geoFiles.length > 0 && (
                         <Group
@@ -1124,39 +1274,73 @@ function RulePanel({
     geoFiles,
     onAdd,
     onRemove,
+    onCreateGroup,
+    onDeleteGroup,
 }: {
     action: RouteAction
     priority: number
     group: RoutingGroup
     geoFiles: string[]
-    onAdd: (entries: { domains: string[]; ips: string[] }) => void
-    onRemove: (bucket: 'domains' | 'ips', value: string) => void
+    onAdd: (
+        entries: { domains: string[]; ips: string[] },
+        groupName?: string,
+    ) => void
+    onRemove: (
+        bucket: 'domains' | 'ips',
+        value: string,
+        groupName?: string,
+    ) => void
+    onCreateGroup: (name: string) => void
+    onDeleteGroup: (name: string) => void
 }) {
     const meta = ACTION_META[action]
     const [kind, setKind] = useState<RuleKind>('domain')
     const [input, setInput] = useState('')
+    const [targetGroup, setTargetGroup] = useState('')
+    const [creatingGroup, setCreatingGroup] = useState(false)
+    const [newGroupName, setNewGroupName] = useState('')
+    const [collapsed, setCollapsed] = useState<Record<string, boolean>>({})
+
     const activeKind =
         KIND_OPTIONS.find(k => k.id === kind) ?? KIND_OPTIONS[0]
+
+    const subGroups = group.groups ?? []
+    const validTargetGroup =
+        targetGroup && subGroups.some(g => g.name === targetGroup)
+            ? targetGroup
+            : ''
 
     const submit = () => {
         const parsed = parseEntries(input, kind, geoFiles)
         if (parsed.domains.length === 0 && parsed.ips.length === 0) return
-        onAdd(parsed)
+        onAdd(parsed, validTargetGroup || undefined)
         setInput('')
     }
 
-    const items = [
-        ...group.domains.map(value => ({
+    const submitNewGroup = () => {
+        const name = newGroupName.trim()
+        if (!name) return
+        onCreateGroup(name)
+        setTargetGroup(name)
+        setNewGroupName('')
+        setCreatingGroup(false)
+    }
+
+    const toItems = (domains: string[], ips: string[]) => [
+        ...domains.map(value => ({
             bucket: 'domains' as const,
             value,
             ...classifyRuleBadge(value, 'domains'),
         })),
-        ...group.ips.map(value => ({
+        ...ips.map(value => ({
             bucket: 'ips' as const,
             value,
             ...classifyRuleBadge(value, 'ips'),
         })),
     ]
+
+    const rootItems = toItems(group.domains, group.ips)
+    const totalCount = groupCount(group)
 
     return (
         <Group
@@ -1165,7 +1349,7 @@ function RulePanel({
                     <span
                         className={cn('size-2 rounded-full', meta.dot)}
                     />
-                    #{priority} · {meta.title} ({items.length})
+                    #{priority} · {meta.title} ({totalCount})
                 </span>
             }
             footer={meta.subtitle}
@@ -1189,6 +1373,82 @@ function RulePanel({
                     ))}
                 </div>
 
+                {/* Group target selector + inline group creator */}
+                <div className='flex flex-wrap items-center gap-1.5'>
+                    <button
+                        type='button'
+                        onClick={() => setTargetGroup('')}
+                        className={cn(
+                            'cursor-pointer rounded-full px-2.5 py-0.5 text-[11px] font-medium transition-colors',
+                            validTargetGroup === ''
+                                ? 'bg-primary/25 text-tint'
+                                : 'bg-white/6 text-muted-foreground hover:bg-white/12',
+                        )}
+                    >
+                        Общие
+                    </button>
+                    {subGroups.map(sub => (
+                        <button
+                            key={sub.name}
+                            type='button'
+                            onClick={() => setTargetGroup(sub.name)}
+                            className={cn(
+                                'cursor-pointer rounded-full px-2.5 py-0.5 text-[11px] font-medium transition-colors',
+                                validTargetGroup === sub.name
+                                    ? 'bg-primary/25 text-tint'
+                                    : 'bg-white/6 text-muted-foreground hover:bg-white/12',
+                            )}
+                        >
+                            {sub.name}
+                        </button>
+                    ))}
+                    {creatingGroup ? (
+                        <form
+                            className='flex items-center gap-1'
+                            onSubmit={e => {
+                                e.preventDefault()
+                                submitNewGroup()
+                            }}
+                        >
+                            <input
+                                type='text'
+                                value={newGroupName}
+                                onChange={e => setNewGroupName(e.target.value)}
+                                placeholder='Название группы'
+                                autoFocus
+                                className='h-6 w-28 rounded-full bg-fill px-2.5 text-[11px] outline-none placeholder:text-label-tertiary'
+                            />
+                            <button
+                                type='submit'
+                                disabled={!newGroupName.trim()}
+                                className='flex size-6 cursor-pointer items-center justify-center rounded-full bg-primary text-white disabled:opacity-40'
+                                aria-label='Создать группу'
+                            >
+                                <IconCheck className='size-3.5' stroke={2.5} />
+                            </button>
+                            <button
+                                type='button'
+                                onClick={() => {
+                                    setCreatingGroup(false)
+                                    setNewGroupName('')
+                                }}
+                                className='flex size-6 cursor-pointer items-center justify-center rounded-full bg-white/8 text-muted-foreground'
+                                aria-label='Отменить создание группы'
+                            >
+                                <IconX className='size-3.5' />
+                            </button>
+                        </form>
+                    ) : (
+                        <button
+                            type='button'
+                            onClick={() => setCreatingGroup(true)}
+                            className='cursor-pointer rounded-full border border-dashed border-white/20 px-2 py-0.5 text-[11px] text-muted-foreground hover:border-white/35 hover:text-foreground'
+                        >
+                            + Группа
+                        </button>
+                    )}
+                </div>
+
                 <form
                     className='flex items-center gap-2'
                     onSubmit={e => {
@@ -1200,7 +1460,11 @@ function RulePanel({
                         type='text'
                         value={input}
                         onChange={e => setInput(e.target.value)}
-                        placeholder={activeKind.placeholder}
+                        placeholder={
+                            validTargetGroup
+                                ? `[${validTargetGroup}] ${activeKind.placeholder}`
+                                : activeKind.placeholder
+                        }
                         autoComplete='off'
                         spellCheck={false}
                         className='min-h-10 min-w-0 flex-1 rounded-xl bg-fill px-3 font-mono text-[14px] outline-none placeholder:font-sans placeholder:text-label-tertiary'
@@ -1216,35 +1480,266 @@ function RulePanel({
                 </form>
             </div>
 
-            {items.length === 0 ? (
+            {totalCount === 0 && subGroups.length === 0 ? (
                 <div className='py-4 text-center text-[14px] text-muted-foreground'>
                     Пока нет правил
                 </div>
             ) : (
-                <div className='max-h-96 divide-y divide-white/10 overflow-y-auto'>
-                    {items.map(item => (
-                        <div
-                            key={`${item.bucket}:${item.value}`}
-                            className='flex min-h-11 items-center gap-2 py-1.5'
-                        >
-                            <span className='shrink-0 rounded-md bg-white/10 px-1.5 py-0.5 font-mono text-[11px] uppercase text-muted-foreground'>
-                                {item.tag}
-                            </span>
-                            <span className='min-w-0 flex-1 break-all font-mono text-[13px]'>
-                                {item.text}
-                            </span>
-                            <button
-                                type='button'
-                                aria-label={`Удалить ${item.value}`}
-                                onClick={() =>
-                                    onRemove(item.bucket, item.value)
-                                }
-                                className='flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-label-tertiary hover:bg-white/8 hover:text-destructive'
+                <div className='flex max-h-[420px] flex-col gap-2 overflow-y-auto py-2'>
+                    {subGroups.map(sub => {
+                        const subItems = toItems(sub.domains, sub.ips)
+                        const isCollapsed = !!collapsed[sub.name]
+                        return (
+                            <div
+                                key={sub.name}
+                                className='rounded-2xl border border-white/10 bg-white/[0.03] px-3 py-1.5'
                             >
-                                <IconX className='size-4' />
-                            </button>
+                                <div className='flex items-center gap-1.5'>
+                                    <button
+                                        type='button'
+                                        onClick={() =>
+                                            setCollapsed(prev => ({
+                                                ...prev,
+                                                [sub.name]: !prev[sub.name],
+                                            }))
+                                        }
+                                        className='flex min-h-8 min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left text-[13px] font-semibold'
+                                    >
+                                        <IconChevronRight
+                                            className={cn(
+                                                'size-3.5 shrink-0 text-muted-foreground transition-transform',
+                                                !isCollapsed && 'rotate-90',
+                                            )}
+                                            stroke={2.4}
+                                        />
+                                        <span className='truncate'>
+                                            {sub.name}
+                                        </span>
+                                        <span className='font-mono text-[11px] font-normal text-muted-foreground'>
+                                            ({subItems.length})
+                                        </span>
+                                    </button>
+                                    <button
+                                        type='button'
+                                        title='Удалить группу'
+                                        aria-label={`Удалить группу ${sub.name}`}
+                                        onClick={() => {
+                                            if (targetGroup === sub.name) {
+                                                setTargetGroup('')
+                                            }
+                                            onDeleteGroup(sub.name)
+                                        }}
+                                        className='flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-label-tertiary hover:bg-white/8 hover:text-destructive'
+                                    >
+                                        <IconX className='size-3.5' />
+                                    </button>
+                                </div>
+                                {!isCollapsed && (
+                                    <div className='divide-y divide-white/8 pt-1'>
+                                        {subItems.length === 0 ? (
+                                            <div className='py-2 text-[12px] text-muted-foreground'>
+                                                Пустая группа — выберите её выше
+                                                и добавьте хосты
+                                            </div>
+                                        ) : (
+                                            subItems.map(item => (
+                                                <div
+                                                    key={`${item.bucket}:${item.value}`}
+                                                    className='flex min-h-9 items-center gap-2 py-1'
+                                                >
+                                                    <span className='shrink-0 rounded-md bg-white/10 px-1.5 py-0.5 font-mono text-[10px] uppercase text-muted-foreground'>
+                                                        {item.tag}
+                                                    </span>
+                                                    <span className='min-w-0 flex-1 break-all font-mono text-[12.5px]'>
+                                                        {item.text}
+                                                    </span>
+                                                    <button
+                                                        type='button'
+                                                        aria-label={`Удалить ${item.value}`}
+                                                        onClick={() =>
+                                                            onRemove(
+                                                                item.bucket,
+                                                                item.value,
+                                                                sub.name,
+                                                            )
+                                                        }
+                                                        className='flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-label-tertiary hover:bg-white/8 hover:text-destructive'
+                                                    >
+                                                        <IconX className='size-3.5' />
+                                                    </button>
+                                                </div>
+                                            ))
+                                        )}
+                                    </div>
+                                )}
+                            </div>
+                        )
+                    })}
+
+                    {rootItems.length > 0 && (
+                        <div className='divide-y divide-white/10'>
+                            {rootItems.map(item => (
+                                <div
+                                    key={`${item.bucket}:${item.value}`}
+                                    className='flex min-h-11 items-center gap-2 py-1.5'
+                                >
+                                    <span className='shrink-0 rounded-md bg-white/10 px-1.5 py-0.5 font-mono text-[11px] uppercase text-muted-foreground'>
+                                        {item.tag}
+                                    </span>
+                                    <span className='min-w-0 flex-1 break-all font-mono text-[13px]'>
+                                        {item.text}
+                                    </span>
+                                    <button
+                                        type='button'
+                                        aria-label={`Удалить ${item.value}`}
+                                        onClick={() =>
+                                            onRemove(item.bucket, item.value)
+                                        }
+                                        className='flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-label-tertiary hover:bg-white/8 hover:text-destructive'
+                                    >
+                                        <IconX className='size-4' />
+                                    </button>
+                                </div>
+                            ))}
                         </div>
-                    ))}
+                    )}
+                </div>
+            )}
+        </Group>
+    )
+}
+
+function ExternalRulesSection({ rules }: { rules: ExternalRoutingRule[] }) {
+    const [open, setOpen] = useState(false)
+    const [filter, setFilter] = useState<'all' | RouteAction>('all')
+
+    const visible =
+        filter === 'all' ? rules : rules.filter(r => r.action === filter)
+
+    return (
+        <Group
+            title='Остальные правила из 05_routing.json (только чтение)'
+            footer='Показывает правила, добавленные вручную, другой панелью, вкладкой «Сайты», а также базовые правила локальных сетей и RU/BY. Редактировать их нужно там, где они создавались.'
+        >
+            <button
+                type='button'
+                onClick={() => setOpen(v => !v)}
+                className='flex min-h-[52px] w-full cursor-pointer items-center justify-between gap-3 py-2 text-left text-[15px]'
+            >
+                <span className='font-medium'>
+                    {open
+                        ? 'Скрыть внешние правила'
+                        : `Показать правила из конфига (${rules.length})`}
+                </span>
+                <IconChevronRight
+                    className={cn(
+                        'size-4 shrink-0 text-label-tertiary transition-transform',
+                        open && 'rotate-90',
+                    )}
+                    stroke={2.5}
+                />
+            </button>
+
+            {open && (
+                <div className='flex flex-col gap-3 py-3'>
+                    <div className='flex flex-wrap gap-1.5'>
+                        {(
+                            [
+                                { id: 'all', label: `Все (${rules.length})` },
+                                {
+                                    id: 'direct',
+                                    label: `Direct (${rules.filter(r => r.action === 'direct').length})`,
+                                },
+                                {
+                                    id: 'proxy',
+                                    label: `Proxy (${rules.filter(r => r.action === 'proxy').length})`,
+                                },
+                                {
+                                    id: 'block',
+                                    label: `Block (${rules.filter(r => r.action === 'block').length})`,
+                                },
+                            ] as const
+                        ).map(opt => (
+                            <button
+                                key={opt.id}
+                                type='button'
+                                onClick={() => setFilter(opt.id)}
+                                className={cn(
+                                    'cursor-pointer rounded-full px-2.5 py-1 text-[12px] transition-colors',
+                                    filter === opt.id
+                                        ? 'bg-white font-semibold text-black'
+                                        : 'bg-white/8 font-medium text-muted-foreground hover:bg-white/14',
+                                )}
+                            >
+                                {opt.label}
+                            </button>
+                        ))}
+                    </div>
+
+                    <div className='flex flex-col gap-2'>
+                        {visible.map(rule => {
+                            const entries = [
+                                ...(rule.domains ?? []),
+                                ...(rule.ips ?? []),
+                            ]
+                            const extras = [
+                                rule.network && `net: ${rule.network}`,
+                                rule.port && `port: ${rule.port}`,
+                                rule.protocol &&
+                                    rule.protocol.length > 0 &&
+                                    `proto: ${rule.protocol.join(',')}`,
+                                rule.inbound_tags &&
+                                    rule.inbound_tags.length > 0 &&
+                                    `in: ${rule.inbound_tags.join(',')}`,
+                            ].filter(Boolean)
+
+                            return (
+                                <div
+                                    key={`${rule.index}-${rule.target}-${rule.label}`}
+                                    className='flex flex-col gap-1.5 rounded-2xl border border-white/8 bg-white/[0.03] p-3'
+                                >
+                                    <div className='flex flex-wrap items-center justify-between gap-2'>
+                                        <div className='flex flex-wrap items-center gap-2'>
+                                            <span className='font-mono text-[12px] text-muted-foreground'>
+                                                #{rule.index}
+                                            </span>
+                                            <span
+                                                className={cn(
+                                                    'rounded-full border px-2 py-0.5 text-[11px] font-semibold',
+                                                    ACTION_BADGE[rule.action],
+                                                )}
+                                            >
+                                                {ACTION_META[rule.action].short}
+                                            </span>
+                                            <span className='text-[13px] font-medium'>
+                                                {rule.label}
+                                            </span>
+                                        </div>
+                                        <span className='font-mono text-[12px] text-muted-foreground'>
+                                            → {rule.target}
+                                        </span>
+                                    </div>
+                                    {extras.length > 0 && (
+                                        <div className='font-mono text-[11px] text-muted-foreground'>
+                                            {extras.join(' · ')}
+                                        </div>
+                                    )}
+                                    {entries.length > 0 && (
+                                        <div className='flex flex-wrap gap-1.5 pt-0.5'>
+                                            {entries.map(item => (
+                                                <code
+                                                    key={item}
+                                                    className='break-all rounded-md bg-white/8 px-1.5 py-0.5 font-mono text-[11.5px] text-foreground/90'
+                                                >
+                                                    {item}
+                                                </code>
+                                            ))}
+                                        </div>
+                                    )}
+                                </div>
+                            )
+                        })}
+                    </div>
                 </div>
             )}
         </Group>
@@ -1464,8 +1959,7 @@ function RouteChecker({
     dirty: boolean
     onQuickAdd: (
         action: RouteAction,
-        query: string,
-        kind: RouteCheckResult['kind'],
+        targets: { value: string; kind: RouteCheckResult['kind'] }[],
     ) => CustomRouting
 }) {
     const [query, setQuery] = useState('')
@@ -1629,20 +2123,58 @@ function RouteChecker({
 
                         {result.resolved_ips &&
                             result.resolved_ips.length > 0 && (
-                                <div className='flex flex-col gap-1 border-t border-white/10 pt-2.5'>
-                                    <span className='text-[12px] font-medium uppercase tracking-wide text-muted-foreground'>
-                                        DNS-адреса на роутере
-                                    </span>
-                                    <div className='flex flex-col gap-1'>
+                                <div className='flex flex-col gap-1.5 border-t border-white/10 pt-2.5'>
+                                    <div className='flex flex-wrap items-center justify-between gap-2'>
+                                        <span className='text-[12px] font-medium uppercase tracking-wide text-muted-foreground'>
+                                            DNS-адреса на роутере
+                                        </span>
+                                        {result.resolved_ips.length > 1 && (
+                                            <div className='flex flex-wrap items-center gap-1'>
+                                                <span className='text-[11px] text-muted-foreground'>
+                                                    Все IP:
+                                                </span>
+                                                {ALL_ACTIONS.map(act => (
+                                                    <button
+                                                        key={act}
+                                                        type='button'
+                                                        onClick={() => {
+                                                            const nextDraft =
+                                                                onQuickAdd(
+                                                                    act,
+                                                                    (
+                                                                        result.resolved_ips ??
+                                                                        []
+                                                                    ).map(
+                                                                        e => ({
+                                                                            value: e.ip,
+                                                                            kind: 'ip' as const,
+                                                                        }),
+                                                                    ),
+                                                                )
+                                                            runCheck(
+                                                                result.query,
+                                                                nextDraft,
+                                                            )
+                                                        }}
+                                                        className='cursor-pointer rounded-full bg-white/8 px-2 py-0.5 text-[11px] font-medium text-foreground/85 hover:bg-white/15'
+                                                    >
+                                                        +{' '}
+                                                        {ACTION_META[act].short}
+                                                    </button>
+                                                ))}
+                                            </div>
+                                        )}
+                                    </div>
+                                    <div className='flex flex-col gap-1.5'>
                                         {result.resolved_ips.map(entry => (
                                             <div
                                                 key={entry.ip}
                                                 className='flex flex-wrap items-center justify-between gap-2 text-[12px]'
                                             >
-                                                <span className='font-mono text-foreground/90'>
-                                                    {entry.ip}
-                                                </span>
                                                 <div className='flex flex-wrap items-center gap-1.5'>
+                                                    <span className='font-mono text-foreground/90'>
+                                                        {entry.ip}
+                                                    </span>
                                                     <span
                                                         className={cn(
                                                             'rounded-full border px-2 py-0.5 font-semibold',
@@ -1666,6 +2198,110 @@ function RouteChecker({
                                                                 .source_label}
                                                     </span>
                                                 </div>
+                                                <div className='flex items-center gap-1'>
+                                                    {ALL_ACTIONS.map(act => (
+                                                        <button
+                                                            key={act}
+                                                            type='button'
+                                                            onClick={() => {
+                                                                const nextDraft =
+                                                                    onQuickAdd(
+                                                                        act,
+                                                                        [
+                                                                            {
+                                                                                value: entry.ip,
+                                                                                kind: 'ip',
+                                                                            },
+                                                                        ],
+                                                                    )
+                                                                runCheck(
+                                                                    result.query,
+                                                                    nextDraft,
+                                                                )
+                                                            }}
+                                                            className='cursor-pointer rounded-full bg-white/6 px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-white/14 hover:text-foreground'
+                                                        >
+                                                            +{' '}
+                                                            {
+                                                                ACTION_META[act]
+                                                                    .short
+                                                            }
+                                                        </button>
+                                                    ))}
+                                                </div>
+                                            </div>
+                                        ))}
+                                    </div>
+                                </div>
+                            )}
+
+                        {result.resolved_names &&
+                            result.resolved_names.length > 0 && (
+                                <div className='flex flex-col gap-1.5 border-t border-white/10 pt-2.5'>
+                                    <span className='text-[12px] font-medium uppercase tracking-wide text-muted-foreground'>
+                                        Связанные имена (CNAME / PTR)
+                                    </span>
+                                    <div className='flex flex-col gap-1.5'>
+                                        {result.resolved_names.map(entry => (
+                                            <div
+                                                key={`${entry.kind}:${entry.name}`}
+                                                className='flex flex-wrap items-center justify-between gap-2 text-[12px]'
+                                            >
+                                                <div className='flex flex-wrap items-center gap-1.5'>
+                                                    <span className='rounded bg-white/10 px-1.5 py-0.5 font-mono text-[10px] uppercase text-muted-foreground'>
+                                                        {entry.kind}
+                                                    </span>
+                                                    <span className='break-all font-mono text-foreground/90'>
+                                                        {entry.name}
+                                                    </span>
+                                                    <span
+                                                        className={cn(
+                                                            'rounded-full border px-2 py-0.5 font-semibold',
+                                                            ACTION_BADGE[
+                                                                entry.match
+                                                                    .action
+                                                            ],
+                                                        )}
+                                                    >
+                                                        {
+                                                            ACTION_META[
+                                                                entry.match
+                                                                    .action
+                                                            ].short
+                                                        }
+                                                    </span>
+                                                </div>
+                                                <div className='flex items-center gap-1'>
+                                                    {ALL_ACTIONS.map(act => (
+                                                        <button
+                                                            key={act}
+                                                            type='button'
+                                                            onClick={() => {
+                                                                const nextDraft =
+                                                                    onQuickAdd(
+                                                                        act,
+                                                                        [
+                                                                            {
+                                                                                value: entry.name,
+                                                                                kind: 'domain',
+                                                                            },
+                                                                        ],
+                                                                    )
+                                                                runCheck(
+                                                                    result.query,
+                                                                    nextDraft,
+                                                                )
+                                                            }}
+                                                            className='cursor-pointer rounded-full bg-white/6 px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-white/14 hover:text-foreground'
+                                                        >
+                                                            +{' '}
+                                                            {
+                                                                ACTION_META[act]
+                                                                    .short
+                                                            }
+                                                        </button>
+                                                    ))}
+                                                </div>
                                             </div>
                                         ))}
                                     </div>
@@ -1680,18 +2316,19 @@ function RouteChecker({
 
                         <div className='flex flex-wrap items-center gap-1.5 border-t border-white/10 pt-2.5'>
                             <span className='mr-1 text-[12px] text-muted-foreground'>
-                                Переназначить:
+                                Переназначить {result.query}:
                             </span>
                             {ALL_ACTIONS.map(act => (
                                 <button
                                     key={act}
                                     type='button'
                                     onClick={() => {
-                                        const nextDraft = onQuickAdd(
-                                            act,
-                                            result.query,
-                                            result.kind,
-                                        )
+                                        const nextDraft = onQuickAdd(act, [
+                                            {
+                                                value: result.query,
+                                                kind: result.kind,
+                                            },
+                                        ])
                                         runCheck(result.query, nextDraft)
                                     }}
                                     className='cursor-pointer rounded-full bg-white/8 px-2.5 py-1 text-[12px] font-medium text-foreground/90 hover:bg-white/15'

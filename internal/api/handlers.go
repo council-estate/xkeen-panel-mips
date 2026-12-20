@@ -147,6 +147,24 @@ func (h *Handlers) HandlePatchSubscription(w http.ResponseWriter, r *http.Reques
 	}
 	if len(servers) > 0 {
 		h.applySubscription(servers, resp)
+	} else {
+		rt := h.detector.Runtime()
+		if rt.Core == xkeen.CoreXray && h.config.OutboundsFile != "" {
+			selector := h.pool.Get().Selector
+			if selector == "" {
+				selector = xkeen.DefaultPoolSelector
+			}
+			cleared, err := xkeen.ClearPoolOutbounds(rt, h.config.OutboundsFile, selector)
+			if err != nil {
+				resp["pool_error"] = err.Error()
+			} else if cleared {
+				h.detector.InvalidateTopology()
+				h.watchdog.Log("[SUB] Все подписки удалены — серверы очищены из 04_outbounds.json")
+				if xkeen.IsRunning(rt.Core) {
+					go h.watchdog.RestartCore()
+				}
+			}
+		}
 	}
 
 	writeJSON(w, http.StatusOK, resp)
@@ -168,6 +186,24 @@ func (h *Handlers) HandleDeleteSubscription(w http.ResponseWriter, r *http.Reque
 	}
 	if len(servers) > 0 {
 		h.applySubscription(servers, resp)
+	} else {
+		rt := h.detector.Runtime()
+		if rt.Core == xkeen.CoreXray && h.config.OutboundsFile != "" {
+			selector := h.pool.Get().Selector
+			if selector == "" {
+				selector = xkeen.DefaultPoolSelector
+			}
+			cleared, err := xkeen.ClearPoolOutbounds(rt, h.config.OutboundsFile, selector)
+			if err != nil {
+				resp["pool_error"] = err.Error()
+			} else if cleared {
+				h.detector.InvalidateTopology()
+				h.watchdog.Log("[SUB] Все подписки удалены — серверы очищены из 04_outbounds.json")
+				if xkeen.IsRunning(rt.Core) {
+					go h.watchdog.RestartCore()
+				}
+			}
+		}
 	}
 
 	writeJSON(w, http.StatusOK, resp)

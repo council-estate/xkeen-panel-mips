@@ -142,9 +142,16 @@ export type RouteAction = 'direct' | 'proxy' | 'block'
 
 export type DomainStrategy = 'AsIs' | 'IPIfNonMatch' | 'IPOnDemand'
 
+export type RoutingNamedGroup = {
+    name: string
+    domains: string[]
+    ips: string[]
+}
+
 export type RoutingGroup = {
     domains: string[]
     ips: string[]
+    groups?: RoutingNamedGroup[]
 }
 
 export type CustomRouting = {
@@ -162,11 +169,27 @@ export type RoutingBackupInfo = {
     block_quic: boolean
 }
 
+export type ExternalRoutingRule = {
+    index: number
+    action: RouteAction
+    target: string
+    kind: 'site' | 'local' | 'force_proxy' | 'default' | 'external'
+    label: string
+    rule_tag?: string
+    domains?: string[]
+    ips?: string[]
+    network?: string
+    port?: string
+    protocol?: string[]
+    inbound_tags?: string[]
+}
+
 export type RoutingResponse = {
     unavailable: string
     routing: CustomRouting
     geo_files: string[]
     backup?: RoutingBackupInfo | null
+    external_rules?: ExternalRoutingRule[]
 }
 
 export type RouteCheckMatch = {
@@ -185,6 +208,12 @@ export type RouteCheckIPResult = {
     match: RouteCheckMatch
 }
 
+export type RouteCheckNameResult = {
+    name: string
+    kind: 'cname' | 'ptr'
+    match: RouteCheckMatch
+}
+
 export type RouteCheckResult = {
     query: string
     kind: 'domain' | 'ip' | 'cidr'
@@ -192,6 +221,7 @@ export type RouteCheckResult = {
     simulated_draft: boolean
     verdict: RouteCheckMatch
     resolved_ips?: RouteCheckIPResult[]
+    resolved_names?: RouteCheckNameResult[]
     dns_note?: string
     warnings?: string[]
 }
