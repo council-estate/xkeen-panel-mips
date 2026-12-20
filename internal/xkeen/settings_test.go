@@ -60,6 +60,21 @@ func TestReadSettingsMissingFile(t *testing.T) {
 	}
 }
 
+func TestRCIToken(t *testing.T) {
+	if got := RCIToken(nil); got != "" {
+		t.Fatalf("nil = %q, want empty", got)
+	}
+	if got := RCIToken(map[string]interface{}{
+		"xkeen": map[string]interface{}{"rci_token": " nested-tok "},
+		"rci_token": "legacy-tok",
+	}); got != "nested-tok" {
+		t.Fatalf("nested = %q, want nested-tok", got)
+	}
+	if got := RCIToken(map[string]interface{}{"rci_token": "legacy-tok"}); got != "legacy-tok" {
+		t.Fatalf("legacy = %q, want legacy-tok", got)
+	}
+}
+
 func TestWriteSettingsRoundtripAndBackup(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "xkeen.json")
 	if err := os.WriteFile(path, []byte("{\n}\n"), 0644); err != nil {

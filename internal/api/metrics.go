@@ -86,7 +86,7 @@ func NewSystemMetricsHandler(det *xkeen.Detector, rciAddr, dataDir string) *Syst
 func (h *SystemMetricsHandler) client() *keenetic.Client {
 	token := ""
 	if settings, err := xkeen.ReadSettings(h.detector.Runtime().XkeenJSON); err == nil {
-		token, _ = settings["rci_token"].(string)
+		token = xkeen.RCIToken(settings)
 	}
 	return keenetic.NewClient(h.rciAddr, token)
 }

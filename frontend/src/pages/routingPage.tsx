@@ -925,7 +925,7 @@ export function RoutingPage() {
                     <RouteChecker
                         draft={draft}
                         dirty={dirty}
-                        onQuickAdd={(action, targets) => {
+                        onQuickAdd={(action, targets, groupName) => {
                             const entries: RoutingGroup = {
                                 domains: [],
                                 ips: [],
@@ -943,6 +943,8 @@ export function RoutingPage() {
                                 }
                             }
                             const next = cloneRouting(draft)
+                            const targetGroup = groupName?.trim()
+
                             for (const other of ALL_ACTIONS) {
                                 if (other === action) continue
                                 next[other].domains = next[other].domains.filter(
@@ -952,8 +954,8 @@ export function RoutingPage() {
                                     ip => !entries.ips.includes(ip),
                                 )
                                 if (next[other].groups) {
-                                    next[other].groups = next[other].groups.map(
-                                        sub => ({
+                                    const updated = next[other].groups
+                                        .map(sub => ({
                                             ...sub,
                                             domains: sub.domains.filter(
                                                 d => !entries.domains.includes(d),
@@ -961,27 +963,78 @@ export function RoutingPage() {
                                             ips: sub.ips.filter(
                                                 ip => !entries.ips.includes(ip),
                                             ),
-                                        }),
-                                    )
+                                        }))
+                                        .filter(
+                                            sub =>
+                                                !targetGroup ||
+                                                sub.name.toLowerCase() !==
+                                                    targetGroup.toLowerCase() ||
+                                                sub.domains.length > 0 ||
+                                                sub.ips.length > 0,
+                                        )
+                                    next[other].groups =
+                                        updated.length > 0 ? updated : undefined
                                 }
                             }
-                            for (const d of entries.domains) {
-                                if (!next[action].domains.includes(d)) {
-                                    next[action].domains.push(d)
+
+                            if (targetGroup) {
+                                // Move any matching top-level items into the named group so they aren't duplicated
+                                next[action].domains = next[action].domains.filter(
+                                    d => !entries.domains.includes(d),
+                                )
+                                next[action].ips = next[action].ips.filter(
+                                    ip => !entries.ips.includes(ip),
+                                )
+                                const groups = next[action].groups
+                                    ? [...next[action].groups]
+                                    : []
+                                let idx = groups.findIndex(
+                                    g =>
+                                        g.name.toLowerCase() ===
+                                        targetGroup.toLowerCase(),
+                                )
+                                if (idx === -1) {
+                                    groups.push({
+                                        name: targetGroup,
+                                        domains: [],
+                                        ips: [],
+                                    })
+                                    idx = groups.length - 1
+                                }
+                                for (const d of entries.domains) {
+                                    if (!groups[idx].domains.includes(d)) {
+                                        groups[idx].domains.push(d)
+                                    }
+                                }
+                                for (const ip of entries.ips) {
+                                    if (!groups[idx].ips.includes(ip)) {
+                                        groups[idx].ips.push(ip)
+                                    }
+                                }
+                                next[action].groups = groups
+                            } else {
+                                for (const d of entries.domains) {
+                                    if (!next[action].domains.includes(d)) {
+                                        next[action].domains.push(d)
+                                    }
+                                }
+                                for (const ip of entries.ips) {
+                                    if (!next[action].ips.includes(ip)) {
+                                        next[action].ips.push(ip)
+                                    }
                                 }
                             }
-                            for (const ip of entries.ips) {
-                                if (!next[action].ips.includes(ip)) {
-                                    next[action].ips.push(ip)
-                                }
-                            }
+
                             setDraft(next)
                             const label =
                                 targets.length === 1
                                     ? targets[0].value
                                     : `${targets.length} адресов`
+                            const groupHint = targetGroup
+                                ? ` (группа «${targetGroup}»)`
+                                : ''
                             setImportNotice(
-                                `Добавлено ${label} в ${ACTION_META[action].title} — нажмите «Применить», чтобы сохранить в Xray`,
+                                `Добавлено ${label} в ${ACTION_META[action].title}${groupHint} — нажмите «Применить», чтобы сохранить в Xray`,
                             )
                             return next
                         }}
@@ -1960,6 +2013,7 @@ function RouteChecker({
     onQuickAdd: (
         action: RouteAction,
         targets: { value: string; kind: RouteCheckResult['kind'] }[],
+        groupName?: string,
     ) => CustomRouting
 }) {
     const [query, setQuery] = useState('')
@@ -2150,6 +2204,10 @@ function RouteChecker({
                                                                             kind: 'ip' as const,
                                                                         }),
                                                                     ),
+                                                                    result.kind ===
+                                                                        'domain'
+                                                                        ? result.query
+                                                                        : undefined,
                                                                 )
                                                             runCheck(
                                                                 result.query,
@@ -2213,6 +2271,10 @@ function RouteChecker({
                                                                                 kind: 'ip',
                                                                             },
                                                                         ],
+                                                                        result.kind ===
+                                                                            'domain'
+                                                                            ? result.query
+                                                                            : undefined,
                                                                     )
                                                                 runCheck(
                                                                     result.query,
@@ -2286,6 +2348,10 @@ function RouteChecker({
                                                                                 kind: 'domain',
                                                                             },
                                                                         ],
+                                                                        result.kind ===
+                                                                            'domain'
+                                                                            ? result.query
+                                                                            : entry.name,
                                                                     )
                                                                 runCheck(
                                                                     result.query,
@@ -2323,12 +2389,18 @@ function RouteChecker({
                                     key={act}
                                     type='button'
                                     onClick={() => {
-                                        const nextDraft = onQuickAdd(act, [
-                                            {
-                                                value: result.query,
-                                                kind: result.kind,
-                                            },
-                                        ])
+                                        const nextDraft = onQuickAdd(
+                                            act,
+                                            [
+                                                {
+                                                    value: result.query,
+                                                    kind: result.kind,
+                                                },
+                                            ],
+                                            result.kind === 'domain'
+                                                ? result.query
+                                                : undefined,
+                                        )
                                         runCheck(result.query, nextDraft)
                                     }}
                                     className='cursor-pointer rounded-full bg-white/8 px-2.5 py-1 text-[12px] font-medium text-foreground/90 hover:bg-white/15'

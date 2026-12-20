@@ -23,7 +23,7 @@ func NewDevicesHandler(det *xkeen.Detector, rciAddr string) *DevicesHandler {
 func (h *DevicesHandler) client() *keenetic.Client {
 	token := ""
 	if settings, err := xkeen.ReadSettings(h.detector.Runtime().XkeenJSON); err == nil {
-		token, _ = settings["rci_token"].(string)
+		token = xkeen.RCIToken(settings)
 	}
 	return keenetic.NewClient(h.rciAddr, token)
 }

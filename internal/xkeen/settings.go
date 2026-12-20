@@ -61,6 +61,24 @@ func ReadSettings(path string) (map[string]interface{}, error) {
 	return cfg, nil
 }
 
+// RCIToken extracts XKeen's optional Keenetic RCI token from xkeen.json.
+// Current XKeen stores it under `.xkeen.rci_token`; top-level `rci_token` is
+// kept as a fallback for older configs.
+func RCIToken(settings map[string]interface{}) string {
+	if settings == nil {
+		return ""
+	}
+	if block, ok := settings["xkeen"].(map[string]interface{}); ok {
+		if tok, _ := block["rci_token"].(string); strings.TrimSpace(tok) != "" {
+			return strings.TrimSpace(tok)
+		}
+	}
+	if tok, _ := settings["rci_token"].(string); strings.TrimSpace(tok) != "" {
+		return strings.TrimSpace(tok)
+	}
+	return ""
+}
+
 // WriteSettings validates and stores xkeen.json.
 //
 // Comments in the original are lost — the panel serialises the parsed tree — so
