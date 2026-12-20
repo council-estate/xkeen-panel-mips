@@ -124,7 +124,12 @@ func New(opts Options) *Updater {
 	}
 	if u.run == nil {
 		u.run = func(dispatcher string, args ...string) (string, error) {
-			return xkeen.Maintenance(dispatcher, runTimeout, args...)
+			stdin := ""
+			if len(args) > 0 && args[0] == "-uk" {
+				// `xkeen -uk` prompts "1. Да; 0. Нет;" on stdin; supply "1\n" so it doesn't cancel on EOF.
+				stdin = "1\n1\n1\n"
+			}
+			return xkeen.MaintenanceWithInput(dispatcher, runTimeout, stdin, args...)
 		}
 	}
 	if u.refresh == nil {

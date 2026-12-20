@@ -41,6 +41,10 @@ const (
 // Output goes to a temp file rather than a pipe because the proxy core inherits
 // our descriptors — with a pipe Wait() blocks until the core exits.
 func runXkeen(dispatcher string, timeout time.Duration, args ...string) (string, error) {
+	return runXkeenWithInput(dispatcher, timeout, "", args...)
+}
+
+func runXkeenWithInput(dispatcher string, timeout time.Duration, stdin string, args ...string) (string, error) {
 	if dispatcher == "" {
 		return "", fmt.Errorf("путь к xkeen не задан")
 	}
@@ -57,6 +61,9 @@ func runXkeen(dispatcher string, timeout time.Duration, args ...string) (string,
 
 	cmd := exec.CommandContext(ctx, dispatcher, args...)
 	cmd.Env = append(os.Environ(), "XKEEN_FOREGROUND=1")
+	if stdin != "" {
+		cmd.Stdin = strings.NewReader(stdin)
+	}
 	cmd.Stdout = out
 	cmd.Stderr = out
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
@@ -115,6 +122,12 @@ func Restart(dispatcher string) (string, error) {
 
 // Maintenance runs a dispatcher command that restarts the core by itself, holding the restart flag so checks stand down meanwhile.
 func Maintenance(dispatcher string, timeout time.Duration, args ...string) (string, error) {
+	return MaintenanceWithInput(dispatcher, timeout, "", args...)
+}
+
+// MaintenanceWithInput runs a blocking XKeen maintenance command while supplying
+// stdin answers (e.g. "1\n" for `xkeen -uk`'s interactive confirmation prompt).
+func MaintenanceWithInput(dispatcher string, timeout time.Duration, stdin string, args ...string) (string, error) {
 	restartMu.Lock()
 	if restarting {
 		restartMu.Unlock()
@@ -128,7 +141,7 @@ func Maintenance(dispatcher string, timeout time.Duration, args ...string) (stri
 		OnRestartStateChange(true)
 	}
 
-	output, err := runXkeen(dispatcher, timeout, args...)
+	output, err := runXkeenWithInput(dispatcher, timeout, stdin, args...)
 
 	restartMu.Lock()
 	restarting = false
