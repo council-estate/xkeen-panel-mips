@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import {
     IconActivityHeartbeat,
     IconCheck,
@@ -32,6 +33,7 @@ import {
 } from '@/hooks/usePanelData'
 import { useServerActions } from '@/hooks/useServerActions'
 import { useStreamLatency } from '@/hooks/useStreamLatency'
+import { api } from '@/lib/api'
 import {
     countryName,
     latencyTone,
@@ -84,6 +86,14 @@ export function ServersPage() {
     const [tab, setTabState] = useState<Tab>(savedTab)
     const [addingSite, setAddingSite] = useState(false)
     const [siteId, setSiteId] = useState<number | null>(null)
+    const qc = useQueryClient()
+    const syncSites = useMutation({
+        mutationFn: () => api.post<{ success: boolean }>('/api/sites/sync'),
+        onSuccess: () => {
+            qc.invalidateQueries({ queryKey: ['sites'] })
+            qc.invalidateQueries({ queryKey: ['routing'] })
+        },
+    })
 
     const isPool = pool?.mode === 'pool' && (pool.nodes?.length ?? 0) > 0
     const view: Tab = isPool ? tab : 'all'
@@ -355,10 +365,43 @@ export function ServersPage() {
 
                     <div className='flex flex-col gap-4'>
                         <Group
-                            title='Сайты'
+                            title={
+                                <span className='flex items-center justify-between gap-2'>
+                                    <span>Сайты</span>
+                                    {!sites?.unavailable && (
+                                        <button
+                                            type='button'
+                                            title='Синхронизировать с 05_routing.json (убрать осиротевшие правила)'
+                                            disabled={syncSites.isPending}
+                                            onClick={() => syncSites.mutate()}
+                                            className='inline-flex cursor-pointer items-center gap-1 rounded-full bg-white/8 px-2 py-0.5 text-[11px] font-medium normal-case tracking-normal text-muted-foreground hover:bg-white/14 hover:text-foreground disabled:opacity-45'
+                                        >
+                                            <IconRefresh
+                                                className={cn(
+                                                    'size-3',
+                                                    syncSites.isPending &&
+                                                        'animate-spin',
+                                                )}
+                                                stroke={2.2}
+                                            />
+                                            {syncSites.isPending
+                                                ? 'Синхронизирую…'
+                                                : 'Синхронизировать'}
+                                        </button>
+                                    )}
+                                </span>
+                            }
                             footer={
-                                sites?.unavailable ||
-                                'Если сайт открывается не через все серверы пула или нужен из определённой страны, добавьте его сюда: панель проверит серверы и пустит сайт только через рабочие.'
+                                syncSites.error ? (
+                                    <span className='text-destructive'>
+                                        {syncSites.error instanceof Error
+                                            ? syncSites.error.message
+                                            : 'Не удалось синхронизировать'}
+                                    </span>
+                                ) : (
+                                    sites?.unavailable ||
+                                    'Если сайт открывается не через все серверы пула или нужен из определённой страны, добавьте его сюда: панель проверит серверы и пустит сайт только через рабочие.'
+                                )
                             }
                         >
                             {sites?.sites.map(site => (

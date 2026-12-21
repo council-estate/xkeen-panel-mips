@@ -138,6 +138,19 @@ func (h *SitesHandler) HandleSources(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, h.sites.SourceOptions())
 }
 
+// HandleSync — POST /api/sites/sync
+func (h *SitesHandler) HandleSync(w http.ResponseWriter, r *http.Request) {
+	if reason := h.sites.Unavailable(); reason != "" {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": reason})
+		return
+	}
+	if err := h.sites.Sync(); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"success": true})
+}
+
 func siteID(w http.ResponseWriter, r *http.Request) (int, bool) {
 	id, err := strconv.Atoi(chi.URLParam(r, "id"))
 	if err != nil {

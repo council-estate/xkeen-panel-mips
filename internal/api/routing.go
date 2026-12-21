@@ -183,3 +183,46 @@ func (h *RoutingHandler) HandleCheck(w http.ResponseWriter, r *http.Request) {
 
 	writeJSON(w, http.StatusOK, res)
 }
+
+// HandleAdopt — POST /api/routing/adopt
+func (h *RoutingHandler) HandleAdopt(w http.ResponseWriter, r *http.Request) {
+	if reason := h.unavailable(); reason != "" {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": reason})
+		return
+	}
+
+	var req struct {
+		Index     int    `json:"index"`
+		GroupName string `json:"group_name"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "неверный формат запроса"})
+		return
+	}
+
+	rt := h.detector.Runtime()
+	top := h.detector.Topology()
+	norm, changed, err := xkeen.AdoptExternalRule(rt, top, h.store, req.Index, req.GroupName)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+
+	if changed {
+		h.detector.InvalidateTopology()
+		if h.logf != nil {
+			h.logf("[ROUTING] Правило #%d перенесено из 05_routing.json в «Маршруты» — перезапускаю ядро", req.Index)
+		}
+		if h.restart != nil {
+			go h.restart()
+		}
+	}
+
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"success":        true,
+		"restarting":     changed,
+		"routing":        norm,
+		"backup":         h.store.BackupInfo(),
+		"external_rules": xkeen.ExternalRoutingRules(rt, top),
+	})
+}

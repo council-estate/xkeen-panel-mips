@@ -175,6 +175,7 @@ export type ExternalRoutingRule = {
     target: string
     kind: 'site' | 'local' | 'force_proxy' | 'default' | 'external'
     label: string
+    importable?: boolean
     rule_tag?: string
     domains?: string[]
     ips?: string[]

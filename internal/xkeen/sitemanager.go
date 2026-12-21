@@ -145,6 +145,20 @@ func (m *SiteManager) Delete(id int) error {
 	return nil
 }
 
+// Sync reconciles 04_sites.json, 05_routing.json, and the lock netfilter hook
+// with data/sites.json — cleaning up orphaned site* rules left behind after a reset.
+func (m *SiteManager) Sync() error {
+	m.work.Lock()
+	defer m.work.Unlock()
+
+	if err := m.applyLocked(); err != nil {
+		return err
+	}
+	m.Logf("[SITES] Конфиг Xray синхронизирован со списком сайтов")
+	m.Notify()
+	return nil
+}
+
 func (m *SiteManager) CheckAsync(id int) {
 	m.setChecking(id, true)
 	go m.check(id)

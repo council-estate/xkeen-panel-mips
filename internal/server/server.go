@@ -169,6 +169,7 @@ func (s *Server) Handler() http.Handler {
 
 			r.Get("/sites", sitesHandler.HandleList)
 			r.Post("/sites", sitesHandler.HandleCreate)
+			r.Post("/sites/sync", sitesHandler.HandleSync)
 			r.Post("/sites/{id}/check", sitesHandler.HandleCheck)
 			r.Delete("/sites/{id}", sitesHandler.HandleDelete)
 			r.Post("/sites/{id}/lock", sitesHandler.HandleLock)
@@ -180,6 +181,7 @@ func (s *Server) Handler() http.Handler {
 			r.Put("/routing", routingHandler.HandlePut)
 			r.Post("/routing/rollback", routingHandler.HandleRollback)
 			r.Post("/routing/check", routingHandler.HandleCheck)
+			r.Post("/routing/adopt", routingHandler.HandleAdopt)
 
 			r.Get("/update", updateHandler.HandleStatus)
 			r.Post("/update/check", updateHandler.HandleCheck)

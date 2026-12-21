@@ -1,6 +1,8 @@
 package xkeen
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -299,5 +301,54 @@ func TestRoutingNamedGroupsAndExternalRules(t *testing.T) {
 	}
 	if ext[0].Kind != "local" || ext[1].Kind != "external" || ext[2].Kind != "default" {
 		t.Fatalf("unexpected external kinds: %+v", ext)
+	}
+	if ext[1].Importable {
+		t.Fatal("default RU/BY rule must not be marked importable")
+	}
+
+	// Test AdoptExternalRule end-to-end on a temp routing file
+	dir := t.TempDir()
+	confDir := filepath.Join(dir, "xray", "configs")
+	if err := os.MkdirAll(confDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	routingPath := filepath.Join(confDir, "05_routing.json")
+	rawRouting := `{
+  "routing": {
+    "domainStrategy": "AsIs",
+    "rules": [
+      { "type": "field", "inboundTag": ["tproxy"], "ip": ["10.0.0.0/8"], "outboundTag": "direct" },
+      { "type": "field", "inboundTag": ["tproxy"], "domain": ["domain:custom-old.com"], "outboundTag": "block" },
+      { "type": "field", "inboundTag": ["tproxy"], "domain": ["domain:ru"], "outboundTag": "direct" },
+      { "type": "field", "inboundTag": ["tproxy"], "balancerTag": "balancer" }
+    ]
+  }
+}`
+	if err := os.WriteFile(routingPath, []byte(rawRouting), 0644); err != nil {
+		t.Fatal(err)
+	}
+	rt := Runtime{Core: CoreXray, XrayConfDir: confDir, RoutingFile: routingPath}
+	top := Topology{Mode: TopologyPool, BalancerTag: "balancer"}
+	store := NewRoutingStore(filepath.Join(dir, "data"))
+
+	// Local rule #1 must be rejected
+	if _, _, err := AdoptExternalRule(rt, top, store, 1, ""); err == nil {
+		t.Fatal("expected local rule #1 to be rejected")
+	}
+	// Baseline RU rule #3 must be rejected
+	if _, _, err := AdoptExternalRule(rt, top, store, 3, ""); err == nil {
+		t.Fatal("expected RU baseline rule #3 to be rejected")
+	}
+	// Manual block rule #2 must be adopted and removed from external rules
+	norm2, changed, err := AdoptExternalRule(rt, top, store, 2, "Старые правила")
+	if err != nil || !changed {
+		t.Fatalf("AdoptExternalRule(#2) = (%+v, %v, %v)", norm2, changed, err)
+	}
+	if len(norm2.Block.Groups) != 1 || norm2.Block.Groups[0].Name != "Старые правила" || len(norm2.Block.Groups[0].Domains) != 1 {
+		t.Fatalf("unexpected adopted block groups: %+v", norm2.Block.Groups)
+	}
+	remainingExt := ExternalRoutingRules(rt, top)
+	if len(remainingExt) != 3 {
+		t.Fatalf("remaining external rules = %d, want 3 (local + RU + default)", len(remainingExt))
 	}
 }

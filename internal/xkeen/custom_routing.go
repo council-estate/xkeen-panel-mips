@@ -846,6 +846,7 @@ type ExternalRoutingRule struct {
 	Target      string   `json:"target"`
 	Kind        string   `json:"kind"` // "site" | "local" | "force_proxy" | "default" | "external"
 	Label       string   `json:"label"`
+	Importable  bool     `json:"importable,omitempty"`
 	RuleTag     string   `json:"rule_tag,omitempty"`
 	Domains     []string `json:"domains,omitempty"`
 	IPs         []string `json:"ips,omitempty"`
@@ -853,6 +854,184 @@ type ExternalRoutingRule struct {
 	Port        string   `json:"port,omitempty"`
 	Protocol    []string `json:"protocol,omitempty"`
 	InboundTags []string `json:"inbound_tags,omitempty"`
+}
+
+// isDefaultRURule returns true if every domain/ip in the rule belongs to the
+// standard baseline RU/BY direct ruleset that should stay untouched in 05_routing.json.
+func isDefaultRURule(rule map[string]interface{}) bool {
+	if tag, _ := rule["outboundTag"].(string); !strings.EqualFold(tag, "direct") {
+		return false
+	}
+	domains := stringsOf(rule["domain"])
+	ips := stringsOf(rule["ip"])
+	if len(domains) == 0 && len(ips) == 0 {
+		return false
+	}
+	baseDomains := map[string]bool{
+		"domain:ru":                        true,
+		"domain:su":                        true,
+		"domain:xn--p1ai":                  true,
+		"domain:by":                        true,
+		"geosite:category-ru":              true,
+		"ext:geosite_v2fly.dat:category-ru": true,
+		"ext:geosite_v2fly.dat:ru":         true,
+	}
+	baseIPs := map[string]bool{
+		"geoip:ru":                   true,
+		"geoip:by":                   true,
+		"geoip:private":              true,
+		"ext:geoip_v2fly.dat:ru":     true,
+		"ext:geoip_v2fly.dat:by":     true,
+		"ext:geoip_v2fly.dat:private": true,
+	}
+	for _, d := range domains {
+		if !baseDomains[strings.ToLower(strings.TrimSpace(d))] {
+			return false
+		}
+	}
+	for _, ip := range ips {
+		if !baseIPs[strings.ToLower(strings.TrimSpace(ip))] {
+			return false
+		}
+	}
+	return true
+}
+
+// isAdoptableExternalRule reports whether a raw rule from 05_routing.json can be
+// safely migrated into the panel's CustomRouting without losing Xray semantics.
+func isAdoptableExternalRule(rule map[string]interface{}) bool {
+	if isProbeRule(rule) || isCustomRoutingRule(rule) || isSiteRule(rule) || isForceProxyRule(rule) || isLocalDirectRule(rule) || isCatchAllRule(rule) || isDefaultRURule(rule) {
+		return false
+	}
+	outbound, _ := rule["outboundTag"].(string)
+	balancer, _ := rule["balancerTag"].(string)
+	if outbound == "" && balancer == "" {
+		return false
+	}
+	for _, forbidden := range []string{"port", "sourcePort", "source", "network", "protocol", "user", "attrs"} {
+		if v, present := rule[forbidden]; present && v != nil {
+			if s, ok := v.(string); ok && s == "" {
+				continue
+			}
+			if sl := asSlice(v); sl != nil && len(sl) == 0 {
+				continue
+			}
+			return false
+		}
+	}
+	domains := stringsOf(rule["domain"])
+	ips := stringsOf(rule["ip"])
+	// Xray combines domain + ip in one rule with logical AND; only migrate pure domain or pure IP rules
+	if (len(domains) > 0 && len(ips) > 0) || (len(domains) == 0 && len(ips) == 0) {
+		return false
+	}
+	return true
+}
+
+func ruleActionAndTarget(rule map[string]interface{}) (action, target string) {
+	outbound, _ := rule["outboundTag"].(string)
+	balancer, _ := rule["balancerTag"].(string)
+	action = RouteProxy
+	target = outbound
+	if balancer != "" {
+		action = RouteProxy
+		target = balancer + " (пул)"
+	} else {
+		switch strings.ToLower(outbound) {
+		case "direct", "freedom":
+			action = RouteDirect
+		case "block", "blackhole":
+			action = RouteBlock
+		default:
+			action = RouteProxy
+		}
+	}
+	return action, target
+}
+
+// AdoptExternalRule moves a single adoptable manual/third-party rule from 05_routing.json
+// into the panel's CustomRouting (under groupName, default "Из 05_routing.json"), removes
+// the original entry from 05_routing.json, validates via xkeen -xtest, and persists store.
+func AdoptExternalRule(rt Runtime, top Topology, store *RoutingStore, ruleIndex int, groupName string) (CustomRouting, bool, error) {
+	if rt.Core != CoreXray {
+		return CustomRouting{}, false, fmt.Errorf("маршрутизация из панели работает только с ядром xray")
+	}
+	targetKey, targetVal, ok := probeTarget(top)
+	if !ok {
+		return CustomRouting{}, false, fmt.Errorf("в конфиге Xray нет прокси-outbound — сначала добавьте подписку")
+	}
+
+	routingFileMu.Lock()
+	defer routingFileMu.Unlock()
+
+	doc, err := findRoutingDoc(rt, ruleTargets(targetKey, targetVal))
+	if err != nil {
+		return CustomRouting{}, false, err
+	}
+
+	rawRules := asSlice(doc.routing["rules"])
+	if ruleIndex < 1 || ruleIndex > len(rawRules) {
+		return CustomRouting{}, false, fmt.Errorf("правило #%d не найдено в %s", ruleIndex, filepath.Base(doc.path))
+	}
+	rule, ok := rawRules[ruleIndex-1].(map[string]interface{})
+	if !ok || !isAdoptableExternalRule(rule) {
+		return CustomRouting{}, false, fmt.Errorf("правило #%d нельзя автоматически перенести (системное или со сложными условиями)", ruleIndex)
+	}
+
+	action, _ := ruleActionAndTarget(rule)
+	domains := stringsOf(rule["domain"])
+	ips := stringsOf(rule["ip"])
+
+	name := strings.TrimSpace(groupName)
+	if name == "" {
+		name = "Из 05_routing.json"
+	}
+
+	next := store.Get()
+	if next.DomainStrategy == "" {
+		if rawStrat, _ := doc.routing["domainStrategy"].(string); rawStrat != "" {
+			if normStrat, err := normalizeDomainStrategy(rawStrat); err == nil && normStrat != "" {
+				next.DomainStrategy = normStrat
+			}
+		}
+	}
+
+	appendToAction := func(g *RoutingGroup) {
+		g.Groups = append(g.Groups, RoutingNamedGroup{
+			Name:    name,
+			Domains: domains,
+			IPs:     ips,
+		})
+	}
+	switch action {
+	case RouteBlock:
+		appendToAction(&next.Block)
+	case RouteDirect:
+		appendToAction(&next.Direct)
+	default:
+		appendToAction(&next.Proxy)
+	}
+
+	norm, err := NormalizeCustomRouting(next)
+	if err != nil {
+		return CustomRouting{}, false, err
+	}
+
+	// Remove the adopted external rule from the document before re-applying panel rules
+	trimmed := make([]interface{}, 0, len(rawRules)-1)
+	trimmed = append(trimmed, rawRules[:ruleIndex-1]...)
+	trimmed = append(trimmed, rawRules[ruleIndex:]...)
+	doc.routing["rules"] = trimmed
+
+	applyCustomRoutingToDoc(doc, norm, targetKey, targetVal)
+
+	if err := applyConfigs(rt, map[string]map[string]interface{}{doc.path: doc.config}); err != nil {
+		return CustomRouting{}, false, err
+	}
+	if err := store.Set(norm); err != nil {
+		return CustomRouting{}, false, err
+	}
+	return norm, true, nil
 }
 
 // ExternalRoutingRules reads non-panel routing rules from Xray's active routing file
@@ -889,37 +1068,30 @@ func extractExternalRules(rawRules []interface{}) []ExternalRoutingRule {
 			continue
 		}
 
-		action := RouteProxy
-		target := outbound
-		if balancer != "" {
-			action = RouteProxy
-			target = balancer + " (пул)"
-		} else {
-			switch strings.ToLower(outbound) {
-			case "direct", "freedom":
-				action = RouteDirect
-			case "block", "blackhole":
-				action = RouteBlock
-			default:
-				action = RouteProxy
-			}
-		}
+		action, target := ruleActionAndTarget(rule)
 
 		kind := "external"
 		label := "Внешнее / ручное правило"
 		switch {
+		case isSiteRule(rule):
+			kind = "site"
+			if isForceProxyRule(rule) {
+				label = "Вкладка «Сайты» (force-proxy)"
+			} else {
+				label = "Вкладка «Сайты»"
+			}
 		case isForceProxyRule(rule):
 			kind = "force_proxy"
 			label = "Политика force-proxy"
-		case isSiteRule(rule):
-			kind = "site"
-			label = "Вкладка «Сайты»"
 		case isLocalDirectRule(rule):
 			kind = "local"
 			label = "Локальные сети роутера"
 		case isCatchAllRule(rule):
 			kind = "default"
 			label = "По умолчанию (весь остальной трафик)"
+		case isDefaultRURule(rule):
+			kind = "external"
+			label = "Базовое правило RU/BY"
 		}
 
 		netStr, _ := rule["network"].(string)
@@ -936,6 +1108,7 @@ func extractExternalRules(rawRules []interface{}) []ExternalRoutingRule {
 			Target:      target,
 			Kind:        kind,
 			Label:       label,
+			Importable:  isAdoptableExternalRule(rule),
 			RuleTag:     ruleTag,
 			Domains:     stringsOf(rule["domain"]),
 			IPs:         stringsOf(rule["ip"]),

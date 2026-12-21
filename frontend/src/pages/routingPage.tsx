@@ -637,6 +637,50 @@ export function RoutingPage() {
         },
     })
 
+    const adopt = useMutation({
+        mutationFn: (index: number) =>
+            api.post<{
+                success: boolean
+                restarting: boolean
+                routing: CustomRouting
+                backup?: RoutingBackupInfo | null
+                external_rules?: ExternalRoutingRule[]
+            }>('/api/routing/adopt', {
+                index,
+                group_name: 'Из 05_routing.json',
+            }),
+        onSuccess: res => {
+            setError('')
+            setDraft(cloneRouting(res.routing))
+            qc.setQueryData<RoutingResponse>(['routing'], old =>
+                old
+                    ? {
+                          ...old,
+                          routing: res.routing,
+                          backup: res.backup ?? old.backup,
+                          external_rules:
+                              res.external_rules ?? old.external_rules,
+                      }
+                    : old,
+            )
+            if (res.restarting) {
+                qc.setQueryData<Status>(['status'], old =>
+                    old ? { ...old, restarting: true } : old,
+                )
+            }
+            setImportNotice(
+                'Правило перенесено в «Маршруты» (группа «Из 05_routing.json») и убрано из внешних правил',
+            )
+        },
+        onError: err => {
+            setError(
+                err instanceof Error
+                    ? err.message
+                    : 'Не удалось перенести правило',
+            )
+        },
+    })
+
     const handleRollback = () => {
         if (!confirmRollback) {
             setConfirmRollback(true)
@@ -1294,7 +1338,11 @@ export function RoutingPage() {
                     </div>
 
                     {externalRules.length > 0 && (
-                        <ExternalRulesSection rules={externalRules} />
+                        <ExternalRulesSection
+                            rules={externalRules}
+                            adopting={adopt.isPending}
+                            onAdopt={idx => adopt.mutate(idx)}
+                        />
                     )}
 
                     {geoFiles.length > 0 && (
@@ -1662,17 +1710,26 @@ function RulePanel({
     )
 }
 
-function ExternalRulesSection({ rules }: { rules: ExternalRoutingRule[] }) {
+function ExternalRulesSection({
+    rules,
+    adopting,
+    onAdopt,
+}: {
+    rules: ExternalRoutingRule[]
+    adopting: boolean
+    onAdopt: (index: number) => void
+}) {
     const [open, setOpen] = useState(false)
     const [filter, setFilter] = useState<'all' | RouteAction>('all')
+    const [confirmIdx, setConfirmIdx] = useState<number | null>(null)
 
     const visible =
         filter === 'all' ? rules : rules.filter(r => r.action === filter)
 
     return (
         <Group
-            title='Остальные правила из 05_routing.json (только чтение)'
-            footer='Показывает правила, добавленные вручную, другой панелью, вкладкой «Сайты», а также базовые правила локальных сетей и RU/BY. Редактировать их нужно там, где они создавались.'
+            title='Остальные правила из 05_routing.json'
+            footer='Показывает правила, добавленные вручную, другой панелью, вкладкой «Сайты», а также базовые правила локальных сетей и RU/BY. Простые ручные правила можно перенести в «Маршруты» (оригинал при этом вырезается с проверкой xkeen -xtest).'
         >
             <button
                 type='button'
@@ -1768,9 +1825,44 @@ function ExternalRulesSection({ rules }: { rules: ExternalRoutingRule[] }) {
                                                 {rule.label}
                                             </span>
                                         </div>
-                                        <span className='font-mono text-[12px] text-muted-foreground'>
-                                            → {rule.target}
-                                        </span>
+                                        <div className='flex items-center gap-2'>
+                                            {rule.importable && (
+                                                <button
+                                                    type='button'
+                                                    disabled={adopting}
+                                                    onClick={() => {
+                                                        if (
+                                                            confirmIdx !==
+                                                            rule.index
+                                                        ) {
+                                                            setConfirmIdx(
+                                                                rule.index,
+                                                            )
+                                                            return
+                                                        }
+                                                        setConfirmIdx(null)
+                                                        onAdopt(rule.index)
+                                                    }}
+                                                    className={cn(
+                                                        'cursor-pointer rounded-full px-2.5 py-0.5 text-[11.5px] font-medium transition-colors disabled:opacity-45',
+                                                        confirmIdx ===
+                                                            rule.index
+                                                            ? 'bg-warning/25 text-warning'
+                                                            : 'bg-primary/20 text-tint hover:bg-primary/30',
+                                                    )}
+                                                >
+                                                    {adopting
+                                                        ? 'Переношу…'
+                                                        : confirmIdx ===
+                                                            rule.index
+                                                          ? 'Точно перенести?'
+                                                          : 'Перенести в Маршруты'}
+                                                </button>
+                                            )}
+                                            <span className='font-mono text-[12px] text-muted-foreground'>
+                                                → {rule.target}
+                                            </span>
+                                        </div>
                                     </div>
                                     {extras.length > 0 && (
                                         <div className='font-mono text-[11px] text-muted-foreground'>
