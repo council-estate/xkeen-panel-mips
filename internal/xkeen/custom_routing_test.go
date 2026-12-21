@@ -248,6 +248,15 @@ func TestDomainStrategyNormalizationAndApply(t *testing.T) {
 	if got := doc.routing["domainStrategy"]; got != "IPOnDemand" {
 		t.Fatalf("routing.domainStrategy = %v, want IPOnDemand", got)
 	}
+
+	btRules := buildCustomRules(CustomRouting{DirectBittorrent: true}, []interface{}{"tproxy"}, "balancerTag", "proxy")
+	if len(btRules) != 1 {
+		t.Fatalf("expected 1 bittorrent rule, got %d", len(btRules))
+	}
+	btr := btRules[0].(map[string]interface{})
+	if btr["ruleTag"] != "panel-route-direct-bittorrent" || btr["outboundTag"] != "direct" {
+		t.Fatalf("unexpected bittorrent rule: %+v", btr)
+	}
 }
 
 func TestRoutingNamedGroupsAndExternalRules(t *testing.T) {

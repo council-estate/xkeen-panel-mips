@@ -158,6 +158,7 @@ export type CustomRouting = {
     order: RouteAction[]
     domain_strategy?: DomainStrategy
     block_quic?: boolean
+    direct_bittorrent?: boolean
     direct: RoutingGroup
     proxy: RoutingGroup
     block: RoutingGroup

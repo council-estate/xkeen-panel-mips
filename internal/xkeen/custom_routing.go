@@ -94,12 +94,13 @@ func (g RoutingGroup) allIPs() []string {
 // CustomRouting is the user-managed routing configuration persisted in data/routing.json
 // and rendered into Xray's 05_routing.json in the exact Order specified.
 type CustomRouting struct {
-	Order          []string     `json:"order"`
-	DomainStrategy string       `json:"domain_strategy,omitempty"`
-	BlockQUIC      bool         `json:"block_quic"`
-	Direct         RoutingGroup `json:"direct"`
-	Proxy          RoutingGroup `json:"proxy"`
-	Block          RoutingGroup `json:"block"`
+	Order            []string     `json:"order"`
+	DomainStrategy   string       `json:"domain_strategy,omitempty"`
+	BlockQUIC        bool         `json:"block_quic"`
+	DirectBittorrent bool         `json:"direct_bittorrent,omitempty"`
+	Direct           RoutingGroup `json:"direct"`
+	Proxy            RoutingGroup `json:"proxy"`
+	Block            RoutingGroup `json:"block"`
 }
 
 // RuleCount returns the total number of domain and IP rules across all three groups.
@@ -274,7 +275,7 @@ func (s *RoutingStore) Set(cfg CustomRouting) error {
 }
 
 func equalCustomRouting(a, b CustomRouting) bool {
-	if a.BlockQUIC != b.BlockQUIC || a.DomainStrategy != b.DomainStrategy {
+	if a.BlockQUIC != b.BlockQUIC || a.DirectBittorrent != b.DirectBittorrent || a.DomainStrategy != b.DomainStrategy {
 		return false
 	}
 	return equalStringSlices(a.Order, b.Order) &&
@@ -329,12 +330,13 @@ func cloneRoutingGroup(g RoutingGroup) RoutingGroup {
 
 func cloneCustomRouting(c CustomRouting) CustomRouting {
 	return CustomRouting{
-		Order:          append([]string(nil), c.Order...),
-		DomainStrategy: c.DomainStrategy,
-		BlockQUIC:      c.BlockQUIC,
-		Direct:         cloneRoutingGroup(c.Direct),
-		Proxy:          cloneRoutingGroup(c.Proxy),
-		Block:          cloneRoutingGroup(c.Block),
+		Order:            append([]string(nil), c.Order...),
+		DomainStrategy:   c.DomainStrategy,
+		BlockQUIC:        c.BlockQUIC,
+		DirectBittorrent: c.DirectBittorrent,
+		Direct:           cloneRoutingGroup(c.Direct),
+		Proxy:            cloneRoutingGroup(c.Proxy),
+		Block:            cloneRoutingGroup(c.Block),
 	}
 }
 
@@ -403,9 +405,10 @@ func NormalizeCustomRouting(in CustomRouting) (CustomRouting, error) {
 		return CustomRouting{}, err
 	}
 	out := CustomRouting{
-		Order:          normalizeRouteOrder(in.Order),
-		DomainStrategy: strategy,
-		BlockQUIC:      in.BlockQUIC,
+		Order:            normalizeRouteOrder(in.Order),
+		DomainStrategy:   strategy,
+		BlockQUIC:        in.BlockQUIC,
+		DirectBittorrent: in.DirectBittorrent,
 	}
 	if out.Direct, err = normalizeGroup(in.Direct, "direct"); err != nil {
 		return CustomRouting{}, err
@@ -823,6 +826,21 @@ func buildCustomRules(cfg CustomRouting, inboundTags []interface{}, proxyKey, pr
 			quicRule["inboundTag"] = copied
 		}
 		out = append(out, quicRule)
+	}
+
+	if cfg.DirectBittorrent {
+		btRule := map[string]interface{}{
+			"type":        "field",
+			"ruleTag":     customRouteTagPrefix + "direct-bittorrent",
+			"protocol":    []interface{}{"bittorrent"},
+			"outboundTag": "direct",
+		}
+		if len(inboundTags) > 0 {
+			copied := make([]interface{}, len(inboundTags))
+			copy(copied, inboundTags)
+			btRule["inboundTag"] = copied
+		}
+		out = append(out, btRule)
 	}
 
 	for _, action := range order {

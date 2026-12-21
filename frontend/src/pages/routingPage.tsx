@@ -139,6 +139,7 @@ const DEFAULT_ROUTING: CustomRouting = {
     order: ['block', 'direct', 'proxy'],
     domain_strategy: 'AsIs',
     block_quic: false,
+    direct_bittorrent: false,
     direct: { domains: [], ips: [] },
     proxy: { domains: [], ips: [] },
     block: { domains: [], ips: [] },
@@ -164,6 +165,7 @@ function cloneRouting(r: CustomRouting): CustomRouting {
         order: [...r.order],
         domain_strategy: normalizeStrategy(r.domain_strategy) ?? 'AsIs',
         block_quic: !!r.block_quic,
+        direct_bittorrent: !!r.direct_bittorrent,
         direct: cloneGroup(r.direct),
         proxy: cloneGroup(r.proxy),
         block: cloneGroup(r.block),
@@ -193,6 +195,7 @@ type ParsedImport =
           hasOrder: boolean
           hasStrategy: boolean
           hasBlockQuic: boolean
+          hasDirectBittorrent: boolean
           count: number
       }
     | { ok: false; error: string }
@@ -204,6 +207,7 @@ function serializeRouting(r: CustomRouting): string {
         order: [...r.order],
         domain_strategy: normalizeStrategy(r.domain_strategy) ?? 'AsIs',
         block_quic: !!r.block_quic,
+        direct_bittorrent: !!r.direct_bittorrent,
         direct: cloneGroup(r.direct),
         proxy: cloneGroup(r.proxy),
         block: cloneGroup(r.block),
@@ -358,7 +362,8 @@ function parseImportedRouting(raw: string): ParsedImport {
         'block' in root ||
         'order' in root ||
         'domain_strategy' in root ||
-        'block_quic' in root
+        'block_quic' in root ||
+        'direct_bittorrent' in root
     if (!hasKnownField) {
         return {
             ok: false,
@@ -415,6 +420,19 @@ function parseImportedRouting(raw: string): ParsedImport {
         hasBlockQuic = true
     }
 
+    let directBittorrent = false
+    let hasDirectBittorrent = false
+    if (root.direct_bittorrent !== undefined) {
+        if (typeof root.direct_bittorrent !== 'boolean') {
+            return {
+                ok: false,
+                error: 'Поле direct_bittorrent должно быть true или false',
+            }
+        }
+        directBittorrent = root.direct_bittorrent
+        hasDirectBittorrent = true
+    }
+
     const direct = parseImportedGroup(root.direct, 'direct')
     if (!direct.ok) return direct
     const proxy = parseImportedGroup(root.proxy, 'proxy')
@@ -426,6 +444,7 @@ function parseImportedRouting(raw: string): ParsedImport {
         order,
         domain_strategy: domainStrategy,
         block_quic: blockQuic,
+        direct_bittorrent: directBittorrent,
         direct: direct.group,
         proxy: proxy.group,
         block: block.group,
@@ -435,7 +454,15 @@ function parseImportedRouting(raw: string): ParsedImport {
         groupCount(routing.proxy) +
         groupCount(routing.block)
 
-    return { ok: true, routing, hasOrder, hasStrategy, hasBlockQuic, count }
+    return {
+        ok: true,
+        routing,
+        hasOrder,
+        hasStrategy,
+        hasBlockQuic,
+        hasDirectBittorrent,
+        count,
+    }
 }
 
 function isIPOrCIDR(s: string) {
@@ -829,6 +856,9 @@ export function RoutingPage() {
                 block_quic: parsed.hasBlockQuic
                     ? !!parsed.routing.block_quic
                     : !!prev.block_quic,
+                direct_bittorrent: parsed.hasDirectBittorrent
+                    ? !!parsed.routing.direct_bittorrent
+                    : !!prev.direct_bittorrent,
                 direct: cloneGroup(parsed.routing.direct),
                 proxy: cloneGroup(parsed.routing.proxy),
                 block: cloneGroup(parsed.routing.block),
@@ -1086,8 +1116,8 @@ export function RoutingPage() {
 
                     <div className='grid grid-cols-1 items-start gap-5 lg:grid-cols-2'>
                         <Group
-                            title='Протокол QUIC'
-                            footer='Блокирует UDP/443 (HTTP/3 · QUIC), чтобы браузеры ходили по обычному TCP/TLS — так Xray надёжнее определяет домены (SNI), правила Direct/Proxy/Block не обходятся, а YouTube и Cloudflare реже тупят через VPN.'
+                            title='Протоколы'
+                            footer='QUIC (UDP/443 → block) переводит браузеры на TCP/TLS для точного определения SNI. BitTorrent → direct пускает распознанный торрент-трафик мимо VPN (для шифрованного P2P можно дополнительно исключить порт клиента в Настройки → XKeen).'
                         >
                             <Row
                                 icon={
@@ -1111,6 +1141,31 @@ export function RoutingPage() {
                                             }))
                                         }}
                                         label='Отключить весь трафик QUIC'
+                                    />
+                                }
+                            />
+                            <Row
+                                icon={
+                                    <IconTile color='#30d158'>
+                                        <IconDownload
+                                            className='size-[17px]'
+                                            stroke={2.2}
+                                        />
+                                    </IconTile>
+                                }
+                                label='Торренты напрямую (Direct)'
+                                hint='protocol: bittorrent → direct'
+                                trailing={
+                                    <Switch
+                                        checked={!!draft.direct_bittorrent}
+                                        onChange={next => {
+                                            setError('')
+                                            setDraft(prev => ({
+                                                ...prev,
+                                                direct_bittorrent: next,
+                                            }))
+                                        }}
+                                        label='Торренты напрямую (Direct)'
                                     />
                                 }
                             />
@@ -1967,6 +2022,9 @@ function ImportRoutesSheet({
                   : null,
               mode === 'replace' && parsed.hasBlockQuic
                   ? `QUIC: ${parsed.routing.block_quic ? 'выкл' : 'вкл'}`
+                  : null,
+              mode === 'replace' && parsed.hasDirectBittorrent
+                  ? `Торренты: ${parsed.routing.direct_bittorrent ? 'direct' : 'как обычно'}`
                   : null,
               mode === 'replace' && parsed.hasOrder
                   ? `порядок: ${parsed.routing.order.map(a => ACTION_META[a].short).join(' → ')}`
