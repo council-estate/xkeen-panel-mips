@@ -174,6 +174,20 @@ func TestGeoDatMatchers(t *testing.T) {
 	if err != nil || ok {
 		t.Fatalf("1.1.1.1 should not match RU, got ok=%v err=%v", ok, err)
 	}
+
+	// ListGeoDatTags + IsGeoIPFileName
+	rt := Runtime{XrayConfDir: filepath.Join(filepath.Dir(dir), "configs")}
+	datSub := filepath.Join(filepath.Dir(rt.XrayConfDir), "dat")
+	if err := os.MkdirAll(datSub, 0755); err == nil {
+		_ = os.WriteFile(filepath.Join(datSub, "geosite_v2fly.dat"), gsBytes, 0644)
+		tags, err := ListGeoDatTags(rt, "geosite_v2fly.dat")
+		if err != nil || len(tags) != 2 || tags[0] != "category-ru" || tags[1] != "other" {
+			t.Fatalf("ListGeoDatTags = (%v, %v), want [category-ru other]", tags, err)
+		}
+	}
+	if !IsGeoIPFileName("zkeenip.dat") || !IsGeoIPFileName("geoip_v2fly.dat") || IsGeoIPFileName("geosite_zkeen.dat") {
+		t.Fatal("IsGeoIPFileName classification failed")
+	}
 }
 
 func TestCheckRoute(t *testing.T) {

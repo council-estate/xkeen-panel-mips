@@ -182,6 +182,7 @@ func (s *Server) Handler() http.Handler {
 			r.Post("/routing/rollback", routingHandler.HandleRollback)
 			r.Post("/routing/check", routingHandler.HandleCheck)
 			r.Post("/routing/adopt", routingHandler.HandleAdopt)
+			r.Get("/routing/geodat/{file}", routingHandler.HandleGeoDatTags)
 
 			r.Get("/update", updateHandler.HandleStatus)
 			r.Post("/update/check", updateHandler.HandleCheck)

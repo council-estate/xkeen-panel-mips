@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 )
 
@@ -668,4 +669,106 @@ func matchPrivateIP(ip net.IP) (bool, string) {
 		}
 	}
 	return false, ""
+}
+
+// IsGeoIPFileName reports whether a .dat filename is a GeoIP database (like geoip.dat,
+// geoip_v2fly.dat, zkeenip.dat, geoip_zkeenip.dat) rather than a GeoSite database.
+func IsGeoIPFileName(file string) bool {
+	base := strings.ToLower(strings.TrimSuffix(filepath.Base(file), ".dat"))
+	return strings.Contains(base, "geoip") || strings.HasSuffix(base, "ip")
+}
+
+// ListGeoDatTags streams a geosite or geoip .dat file and returns all sorted category tags
+// without decoding any domain/CIDR payloads (minimal RAM on MIPS routers).
+func ListGeoDatTags(rt Runtime, file string) ([]string, error) {
+	if rt.XrayConfDir == "" {
+		return nil, fmt.Errorf("директория конфигов Xray не настроена")
+	}
+	if file == "" || filepath.Base(file) != file || filepath.Ext(file) != ".dat" {
+		return nil, fmt.Errorf("некорректное имя файла геобазы")
+	}
+	datDir := filepath.Join(filepath.Dir(rt.XrayConfDir), "dat")
+	path := filepath.Join(datDir, file)
+
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("файл %s не найден", file)
+	}
+	defer f.Close()
+
+	br := bufio.NewReaderSize(f, 64*1024)
+	seen := map[string]bool{}
+	var tags []string
+
+	for {
+		tag, err := binary.ReadUvarint(br)
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		fieldNum := tag >> 3
+		wireType := tag & 7
+		if fieldNum != 1 || wireType != 2 {
+			if err := skipProtoField(br, wireType); err != nil {
+				return nil, err
+			}
+			continue
+		}
+
+		length, err := binary.ReadUvarint(br)
+		if err != nil {
+			return nil, err
+		}
+		if length > maxProtoFrameBytes {
+			return nil, fmt.Errorf("слишком большая запись в %s", file)
+		}
+
+		lr := &io.LimitedReader{R: br, N: int64(length)}
+		code, err := readEntryCode(lr)
+		if err != nil {
+			return nil, err
+		}
+		if lr.N > 0 {
+			if _, err := io.Copy(io.Discard, lr); err != nil {
+				return nil, err
+			}
+		}
+		if code != "" {
+			lower := strings.ToLower(code)
+			if !seen[lower] {
+				seen[lower] = true
+				tags = append(tags, lower)
+			}
+		}
+	}
+
+	sort.Strings(tags)
+	return tags, nil
+}
+
+func readEntryCode(lr *io.LimitedReader) (string, error) {
+	br := bufio.NewReader(lr)
+	for {
+		tag, err := binary.ReadUvarint(br)
+		if errors.Is(err, io.EOF) {
+			return "", nil
+		}
+		if err != nil {
+			return "", err
+		}
+		fieldNum := tag >> 3
+		wireType := tag & 7
+		if fieldNum == 1 && wireType == 2 {
+			raw, err := readProtoBytes(br)
+			if err != nil {
+				return "", err
+			}
+			return strings.TrimSpace(string(raw)), nil
+		}
+		if err := skipProtoField(br, wireType); err != nil {
+			return "", err
+		}
+	}
 }

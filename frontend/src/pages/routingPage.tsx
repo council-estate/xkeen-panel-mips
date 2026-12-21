@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
     IconAlertCircleFilled,
     IconArrowDown,
@@ -11,10 +11,12 @@ import {
     IconDownload,
     IconHistory,
     IconLoader2,
+    IconPencil,
     IconPlus,
     IconSearch,
     IconShield,
     IconUpload,
+    IconWand,
     IconWorld,
     IconX,
 } from '@tabler/icons-react'
@@ -283,6 +285,32 @@ function parseStringList(
     return { ok: true, values: out }
 }
 
+function isGeoIPSpec(spec: string): boolean {
+    const lower = spec.toLowerCase().trim()
+    if (lower.startsWith('geoip:')) return true
+    if (lower.startsWith('ext:')) {
+        const rest = lower.slice(4)
+        const idx = rest.indexOf(':')
+        const file = idx > 0 ? rest.slice(0, idx) : rest
+        const base = file.endsWith('.dat') ? file.slice(0, -4) : file
+        return base.includes('geoip') || base.endsWith('ip')
+    }
+    return false
+}
+
+function splitMisplacedGeoIP(domains: string[], ips: string[]) {
+    const cleanDomains: string[] = []
+    const cleanIPs = [...ips]
+    for (const d of domains) {
+        if (isGeoIPSpec(d)) {
+            if (!cleanIPs.includes(d)) cleanIPs.push(d)
+        } else {
+            cleanDomains.push(d)
+        }
+    }
+    return { domains: cleanDomains, ips: cleanIPs }
+}
+
 function parseImportedGroup(
     raw: unknown,
     name: string,
@@ -300,6 +328,7 @@ function parseImportedGroup(
     if (!domains.ok) return domains
     const ips = parseStringList(raw.ips, `${name}.ips`)
     if (!ips.ok) return ips
+    const fixedRoot = splitMisplacedGeoIP(domains.values, ips.values)
     let groups: RoutingNamedGroup[] | undefined
     if (raw.groups !== undefined && raw.groups !== null) {
         if (!Array.isArray(raw.groups)) {
@@ -323,14 +352,20 @@ function parseImportedGroup(
             if (!sd.ok) return sd
             const si = parseStringList(sub.ips, `${name}.groups[${i}].ips`)
             if (!si.ok) return si
-            groups.push({ name: subName, domains: sd.values, ips: si.values })
+            const fixedSub = splitMisplacedGeoIP(sd.values, si.values)
+            groups.push({
+                name: subName,
+                domains: fixedSub.domains,
+                ips: fixedSub.ips,
+            })
         }
     }
     return {
         ok: true,
-        group: groups && groups.length > 0
-            ? { domains: domains.values, ips: ips.values, groups }
-            : { domains: domains.values, ips: ips.values },
+        group:
+            groups && groups.length > 0
+                ? { domains: fixedRoot.domains, ips: fixedRoot.ips, groups }
+                : { domains: fixedRoot.domains, ips: fixedRoot.ips },
     }
 }
 
@@ -530,8 +565,7 @@ function parseEntries(
             continue
         }
         if (part.startsWith('ext:')) {
-            const lower = part.toLowerCase()
-            if (lower.includes('geoip')) ips.push(part)
+            if (isGeoIPSpec(part)) ips.push(part)
             else domains.push(part)
             continue
         }
@@ -571,6 +605,8 @@ export function RoutingPage() {
     const [savedFlash, setSavedFlash] = useState(false)
     const [copiedFlash, setCopiedFlash] = useState(false)
     const [importOpen, setImportOpen] = useState(false)
+    const [presetsOpen, setPresetsOpen] = useState(false)
+    const [browseGeoFile, setBrowseGeoFile] = useState<string | null>(null)
     const [importNotice, setImportNotice] = useState('')
     const [confirmRollback, setConfirmRollback] = useState(false)
     const [error, setError] = useState('')
@@ -802,6 +838,34 @@ export function RoutingPage() {
             if (!cur.groups) return next
             const remaining = cur.groups.filter(g => g.name !== groupName)
             cur.groups = remaining.length > 0 ? remaining : undefined
+            return next
+        })
+    }
+
+    const renameGroup = (
+        action: RouteAction,
+        oldName: string,
+        newName: string,
+    ) => {
+        const trimmed = newName.trim()
+        if (!trimmed || trimmed === oldName) return
+        setError('')
+        setDraft(prev => {
+            const next = cloneRouting(prev)
+            const cur = next[action]
+            if (!cur.groups) return next
+            if (
+                cur.groups.some(
+                    g =>
+                        g.name !== oldName &&
+                        g.name.toLowerCase() === trimmed.toLowerCase(),
+                )
+            ) {
+                return next
+            }
+            cur.groups = cur.groups.map(g =>
+                g.name === oldName ? { ...g, name: trimmed } : g,
+            )
             return next
         })
     }
@@ -1304,6 +1368,20 @@ export function RoutingPage() {
                             />
                             <Row
                                 icon={
+                                    <IconTile color='#af52de'>
+                                        <IconWand
+                                            className='size-[17px]'
+                                            stroke={2.2}
+                                        />
+                                    </IconTile>
+                                }
+                                label='Готовые пресеты правил'
+                                hint='AdBlock, РФ-сервисы, Discord, Telegram, соцсети'
+                                tone='tint'
+                                onClick={() => setPresetsOpen(true)}
+                            />
+                            <Row
+                                icon={
                                     <IconTile color='#30d158'>
                                         <IconUpload
                                             className='size-[17px]'
@@ -1368,6 +1446,34 @@ export function RoutingPage() {
                         onImport={handleImport}
                     />
 
+                    <RoutePresetsSheet
+                        open={presetsOpen}
+                        onClose={() => setPresetsOpen(false)}
+                        geoFiles={geoFiles}
+                        onApplyPreset={(action, groupName, entries) => {
+                            addRules(action, entries, groupName)
+                            setImportNotice(
+                                `Добавлен пресет «${groupName}» в ${ACTION_META[action].title} — нажмите «Применить», чтобы сохранить в Xray`,
+                            )
+                        }}
+                    />
+
+                    <GeoDatBrowserSheet
+                        file={browseGeoFile}
+                        onClose={() => setBrowseGeoFile(null)}
+                        onAdd={(action, expr, isIP) => {
+                            addRules(
+                                action,
+                                isIP
+                                    ? { domains: [], ips: [expr] }
+                                    : { domains: [expr], ips: [] },
+                            )
+                            setImportNotice(
+                                `Добавлено ${expr} в ${ACTION_META[action].title} — нажмите «Применить», чтобы сохранить в Xray`,
+                            )
+                        }}
+                    />
+
                     <div className='grid grid-cols-1 items-start gap-5 lg:grid-cols-3'>
                         {draft.order.map((action, idx) => (
                             <RulePanel
@@ -1388,6 +1494,9 @@ export function RoutingPage() {
                                 onDeleteGroup={name =>
                                     deleteGroup(action, name)
                                 }
+                                onRenameGroup={(oldName, newName) =>
+                                    renameGroup(action, oldName, newName)
+                                }
                             />
                         ))}
                     </div>
@@ -1403,16 +1512,18 @@ export function RoutingPage() {
                     {geoFiles.length > 0 && (
                         <Group
                             title='Доступные геобазы на роутере'
-                            footer='Используйте формат ext:<файл>:<категория>, например ext:geosite_v2fly.dat:openai или ext:geoip_v2fly.dat:telegram.'
+                            footer='Нажмите на файл геобазы, чтобы посмотреть и найти все категории внутри и добавить их в 1 клик.'
                         >
                             <div className='flex flex-wrap gap-2 py-3'>
                                 {geoFiles.map(file => (
-                                    <span
+                                    <button
                                         key={file}
-                                        className='rounded-full border border-white/12 bg-white/6 px-3 py-1 font-mono text-[13px] text-muted-foreground'
+                                        type='button'
+                                        onClick={() => setBrowseGeoFile(file)}
+                                        className='cursor-pointer rounded-full border border-white/15 bg-white/8 px-3 py-1 font-mono text-[13px] text-foreground/90 transition-colors hover:border-primary/50 hover:bg-primary/15 hover:text-tint'
                                     >
                                         {file}
-                                    </span>
+                                    </button>
                                 ))}
                             </div>
                         </Group>
@@ -1432,6 +1543,7 @@ function RulePanel({
     onRemove,
     onCreateGroup,
     onDeleteGroup,
+    onRenameGroup,
 }: {
     action: RouteAction
     priority: number
@@ -1448,13 +1560,17 @@ function RulePanel({
     ) => void
     onCreateGroup: (name: string) => void
     onDeleteGroup: (name: string) => void
+    onRenameGroup: (oldName: string, newName: string) => void
 }) {
     const meta = ACTION_META[action]
     const [kind, setKind] = useState<RuleKind>('domain')
     const [input, setInput] = useState('')
+    const [filterText, setFilterText] = useState('')
     const [targetGroup, setTargetGroup] = useState('')
     const [creatingGroup, setCreatingGroup] = useState(false)
     const [newGroupName, setNewGroupName] = useState('')
+    const [renamingGroup, setRenamingGroup] = useState<string | null>(null)
+    const [renameValue, setRenameValue] = useState('')
     const [collapsed, setCollapsed] = useState<Record<string, boolean>>({})
 
     const activeKind =
@@ -1465,6 +1581,15 @@ function RulePanel({
         targetGroup && subGroups.some(g => g.name === targetGroup)
             ? targetGroup
             : ''
+
+    const hasDoubleSlashRegex =
+        kind === 'regexp' && /\\\\[wdsb.\-+*?^$()[\]{}|]/i.test(input)
+    const bareWordDomain =
+        kind === 'domain' &&
+        input.trim().length > 0 &&
+        !input.includes('.') &&
+        !input.includes(':') &&
+        !input.includes(' ')
 
     const submit = () => {
         const parsed = parseEntries(input, kind, geoFiles)
@@ -1482,18 +1607,36 @@ function RulePanel({
         setCreatingGroup(false)
     }
 
-    const toItems = (domains: string[], ips: string[]) => [
-        ...domains.map(value => ({
-            bucket: 'domains' as const,
-            value,
-            ...classifyRuleBadge(value, 'domains'),
-        })),
-        ...ips.map(value => ({
-            bucket: 'ips' as const,
-            value,
-            ...classifyRuleBadge(value, 'ips'),
-        })),
-    ]
+    const submitRename = () => {
+        if (!renamingGroup) return
+        const trimmed = renameValue.trim()
+        if (trimmed && trimmed !== renamingGroup) {
+            onRenameGroup(renamingGroup, trimmed)
+            if (targetGroup === renamingGroup) setTargetGroup(trimmed)
+        }
+        setRenamingGroup(null)
+        setRenameValue('')
+    }
+
+    const filterLower = filterText.trim().toLowerCase()
+    const matchesFilter = (text: string, value: string) =>
+        !filterLower ||
+        text.toLowerCase().includes(filterLower) ||
+        value.toLowerCase().includes(filterLower)
+
+    const toItems = (domains: string[], ips: string[]) =>
+        [
+            ...domains.map(value => ({
+                bucket: 'domains' as const,
+                value,
+                ...classifyRuleBadge(value, 'domains'),
+            })),
+            ...ips.map(value => ({
+                bucket: 'ips' as const,
+                value,
+                ...classifyRuleBadge(value, 'ips'),
+            })),
+        ].filter(item => matchesFilter(item.text, item.value))
 
     const rootItems = toItems(group.domains, group.ips)
     const totalCount = groupCount(group)
@@ -1634,6 +1777,65 @@ function RulePanel({
                         <IconPlus className='size-5' stroke={2.4} />
                     </button>
                 </form>
+
+                {hasDoubleSlashRegex && (
+                    <div className='flex flex-wrap items-center justify-between gap-2 rounded-xl border border-warning/35 bg-warning/10 px-2.5 py-1.5 text-[12px] text-warning'>
+                        <span>
+                            Обнаружен двойной слэш (из JSON) — регэксп не
+                            сработает
+                        </span>
+                        <button
+                            type='button'
+                            onClick={() =>
+                                setInput(prev => prev.replace(/\\\\/g, '\\'))
+                            }
+                            className='cursor-pointer rounded-full bg-warning/20 px-2 py-0.5 font-medium hover:bg-warning/30'
+                        >
+                            Исправить
+                        </button>
+                    </div>
+                )}
+
+                {bareWordDomain && (
+                    <div className='flex flex-wrap items-center justify-between gap-2 rounded-xl border border-warning/35 bg-warning/10 px-2.5 py-1.5 text-[12px] text-warning'>
+                        <span>
+                            Без точки «Домен» не совпадёт — нужен тип «Слово»?
+                        </span>
+                        <button
+                            type='button'
+                            onClick={() => setKind('keyword')}
+                            className='cursor-pointer rounded-full bg-warning/20 px-2 py-0.5 font-medium hover:bg-warning/30'
+                        >
+                            Переключить на Слово
+                        </button>
+                    </div>
+                )}
+
+                {totalCount > 5 && (
+                    <div className='relative flex items-center'>
+                        <IconSearch
+                            className='pointer-events-none absolute left-2.5 size-3.5 text-muted-foreground'
+                            stroke={2.2}
+                        />
+                        <input
+                            type='text'
+                            value={filterText}
+                            onChange={e => setFilterText(e.target.value)}
+                            placeholder='Поиск по правилам…'
+                            className='h-8 w-full rounded-xl bg-white/6 pl-8 pr-7 text-[12.5px] outline-none placeholder:text-label-tertiary'
+                        />
+                        {filterText && (
+                            <button
+                                type='button'
+                                onClick={() => setFilterText('')}
+                                aria-label='Очистить поиск'
+                                className='absolute right-2 cursor-pointer text-muted-foreground hover:text-foreground'
+                            >
+                                <IconX className='size-3.5' />
+                            </button>
+                        )}
+                    </div>
+                )}
             </div>
 
             {totalCount === 0 && subGroups.length === 0 ? (
@@ -1644,51 +1846,121 @@ function RulePanel({
                 <div className='flex max-h-[420px] flex-col gap-2 overflow-y-auto py-2'>
                     {subGroups.map(sub => {
                         const subItems = toItems(sub.domains, sub.ips)
-                        const isCollapsed = !!collapsed[sub.name]
+                        const rawSubTotal = sub.domains.length + sub.ips.length
+                        if (
+                            filterLower &&
+                            subItems.length === 0 &&
+                            !sub.name.toLowerCase().includes(filterLower)
+                        ) {
+                            return null
+                        }
+                        const isCollapsed =
+                            !filterLower && !!collapsed[sub.name]
+                        const isRenaming = renamingGroup === sub.name
                         return (
                             <div
                                 key={sub.name}
                                 className='rounded-2xl border border-white/10 bg-white/[0.03] px-3 py-1.5'
                             >
-                                <div className='flex items-center gap-1.5'>
-                                    <button
-                                        type='button'
-                                        onClick={() =>
-                                            setCollapsed(prev => ({
-                                                ...prev,
-                                                [sub.name]: !prev[sub.name],
-                                            }))
-                                        }
-                                        className='flex min-h-8 min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left text-[13px] font-semibold'
-                                    >
-                                        <IconChevronRight
-                                            className={cn(
-                                                'size-3.5 shrink-0 text-muted-foreground transition-transform',
-                                                !isCollapsed && 'rotate-90',
-                                            )}
-                                            stroke={2.4}
-                                        />
-                                        <span className='truncate'>
-                                            {sub.name}
-                                        </span>
-                                        <span className='font-mono text-[11px] font-normal text-muted-foreground'>
-                                            ({subItems.length})
-                                        </span>
-                                    </button>
-                                    <button
-                                        type='button'
-                                        title='Удалить группу'
-                                        aria-label={`Удалить группу ${sub.name}`}
-                                        onClick={() => {
-                                            if (targetGroup === sub.name) {
-                                                setTargetGroup('')
-                                            }
-                                            onDeleteGroup(sub.name)
-                                        }}
-                                        className='flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-label-tertiary hover:bg-white/8 hover:text-destructive'
-                                    >
-                                        <IconX className='size-3.5' />
-                                    </button>
+                                <div className='flex items-center gap-1'>
+                                    {isRenaming ? (
+                                        <form
+                                            className='flex min-h-8 min-w-0 flex-1 items-center gap-1'
+                                            onSubmit={e => {
+                                                e.preventDefault()
+                                                submitRename()
+                                            }}
+                                        >
+                                            <input
+                                                type='text'
+                                                value={renameValue}
+                                                onChange={e =>
+                                                    setRenameValue(
+                                                        e.target.value,
+                                                    )
+                                                }
+                                                autoFocus
+                                                className='h-7 min-w-0 flex-1 rounded-lg bg-fill px-2 text-[12.5px] outline-none'
+                                            />
+                                            <button
+                                                type='submit'
+                                                aria-label='Сохранить название'
+                                                className='flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-full bg-primary text-white'
+                                            >
+                                                <IconCheck
+                                                    className='size-3.5'
+                                                    stroke={2.5}
+                                                />
+                                            </button>
+                                            <button
+                                                type='button'
+                                                aria-label='Отменить'
+                                                onClick={() =>
+                                                    setRenamingGroup(null)
+                                                }
+                                                className='flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-full bg-white/8 text-muted-foreground'
+                                            >
+                                                <IconX className='size-3.5' />
+                                            </button>
+                                        </form>
+                                    ) : (
+                                        <>
+                                            <button
+                                                type='button'
+                                                onClick={() =>
+                                                    setCollapsed(prev => ({
+                                                        ...prev,
+                                                        [sub.name]:
+                                                            !prev[sub.name],
+                                                    }))
+                                                }
+                                                className='flex min-h-8 min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left text-[13px] font-semibold'
+                                            >
+                                                <IconChevronRight
+                                                    className={cn(
+                                                        'size-3.5 shrink-0 text-muted-foreground transition-transform',
+                                                        !isCollapsed &&
+                                                            'rotate-90',
+                                                    )}
+                                                    stroke={2.4}
+                                                />
+                                                <span className='truncate'>
+                                                    {sub.name}
+                                                </span>
+                                                <span className='font-mono text-[11px] font-normal text-muted-foreground'>
+                                                    ({rawSubTotal})
+                                                </span>
+                                            </button>
+                                            <button
+                                                type='button'
+                                                title='Переименовать группу'
+                                                aria-label={`Переименовать группу ${sub.name}`}
+                                                onClick={() => {
+                                                    setRenamingGroup(sub.name)
+                                                    setRenameValue(sub.name)
+                                                }}
+                                                className='flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-label-tertiary hover:bg-white/8 hover:text-foreground'
+                                            >
+                                                <IconPencil className='size-3.5' />
+                                            </button>
+                                            <button
+                                                type='button'
+                                                title='Удалить группу'
+                                                aria-label={`Удалить группу ${sub.name}`}
+                                                onClick={() => {
+                                                    if (
+                                                        targetGroup === sub.name
+                                                    ) {
+                                                        setTargetGroup('')
+                                                    }
+                                                    onDeleteGroup(sub.name)
+                                                }}
+                                                className='flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-label-tertiary hover:bg-white/8 hover:text-destructive'
+                                            >
+                                                <IconX className='size-3.5' />
+                                            </button>
+                                        </>
+                                    )}
                                 </div>
                                 {!isCollapsed && (
                                     <div className='divide-y divide-white/8 pt-1'>
@@ -2563,5 +2835,281 @@ function RouteChecker({
                 )}
             </div>
         </Group>
+    )
+}
+
+function GeoDatBrowserSheet({
+    file,
+    onClose,
+    onAdd,
+}: {
+    file: string | null
+    onClose: () => void
+    onAdd: (action: RouteAction, expr: string, isIP: boolean) => void
+}) {
+    const [search, setSearch] = useState('')
+    const [addedTag, setAddedTag] = useState('')
+
+    useEffect(() => {
+        if (file) {
+            setSearch('')
+            setAddedTag('')
+        }
+    }, [file])
+
+    const tagsQuery = useQuery({
+        queryKey: ['geodat-tags', file],
+        queryFn: () =>
+            api.get<{ file: string; is_ip: boolean; tags: string[] }>(
+                `/api/routing/geodat/${encodeURIComponent(file!)}`,
+            ),
+        enabled: !!file,
+        staleTime: 5 * 60 * 1000,
+    })
+
+    const tags = tagsQuery.data?.tags ?? []
+    const isIP = tagsQuery.data?.is_ip ?? (file ? isGeoIPSpec(`ext:${file}:x`) : false)
+    const q = search.trim().toLowerCase()
+    const filtered = useMemo(() => {
+        const list = q ? tags.filter(t => t.includes(q)) : tags
+        return list.slice(0, 80)
+    }, [tags, q])
+
+    return (
+        <Sheet
+            open={!!file}
+            onClose={onClose}
+            title={file ?? 'Геобаза'}
+        >
+            <Group
+                title={`${isIP ? 'GeoIP' : 'GeoSite'} · категорий: ${tags.length}`}
+                footer={
+                    addedTag
+                        ? `Добавлено ${addedTag} — не забудьте нажать «Применить»`
+                        : 'Показаны первые 80 совпадений — используйте поиск для фильтрации.'
+                }
+            >
+                <div className='py-3'>
+                    <div className='relative flex items-center'>
+                        <IconSearch
+                            className='pointer-events-none absolute left-3 size-4 text-muted-foreground'
+                            stroke={2.2}
+                        />
+                        <input
+                            type='text'
+                            value={search}
+                            onChange={e => setSearch(e.target.value)}
+                            placeholder='Поиск категории (ads, ru, discord, steam, openai…)'
+                            autoFocus
+                            className='min-h-10 w-full rounded-xl bg-fill pl-9 pr-3 text-[14px] outline-none placeholder:text-label-tertiary'
+                        />
+                    </div>
+                </div>
+
+                {tagsQuery.isLoading ? (
+                    <div className='flex items-center justify-center gap-2 py-6 text-[14px] text-muted-foreground'>
+                        <IconLoader2 className='size-4 animate-spin' />
+                        Читаю категории…
+                    </div>
+                ) : tagsQuery.error ? (
+                    <div className='py-4 text-[14px] text-destructive'>
+                        {tagsQuery.error instanceof Error
+                            ? tagsQuery.error.message
+                            : 'Не удалось прочитать геобазу'}
+                    </div>
+                ) : filtered.length === 0 ? (
+                    <div className='py-4 text-center text-[14px] text-muted-foreground'>
+                        Ничего не найдено
+                    </div>
+                ) : (
+                    <div className='max-h-96 divide-y divide-white/10 overflow-y-auto'>
+                        {filtered.map(tag => {
+                            const expr = `ext:${file}:${tag}`
+                            return (
+                                <div
+                                    key={tag}
+                                    className='flex min-h-11 flex-wrap items-center justify-between gap-2 py-1.5'
+                                >
+                                    <span className='font-mono text-[13px]'>
+                                        {tag}
+                                    </span>
+                                    <div className='flex items-center gap-1'>
+                                        {ALL_ACTIONS.map(act => (
+                                            <button
+                                                key={act}
+                                                type='button'
+                                                onClick={() => {
+                                                    onAdd(act, expr, isIP)
+                                                    setAddedTag(
+                                                        `${expr} → ${ACTION_META[act].short}`,
+                                                    )
+                                                }}
+                                                className='cursor-pointer rounded-full bg-white/8 px-2.5 py-0.5 text-[11.5px] font-medium text-foreground/90 hover:bg-white/16'
+                                            >
+                                                + {ACTION_META[act].short}
+                                            </button>
+                                        ))}
+                                    </div>
+                                </div>
+                            )
+                        })}
+                    </div>
+                )}
+            </Group>
+        </Sheet>
+    )
+}
+
+function RoutePresetsSheet({
+    open,
+    onClose,
+    geoFiles,
+    onApplyPreset,
+}: {
+    open: boolean
+    onClose: () => void
+    geoFiles: string[]
+    onApplyPreset: (
+        action: RouteAction,
+        groupName: string,
+        entries: { domains: string[]; ips: string[] },
+    ) => void
+}) {
+    const v2Site =
+        geoFiles.find(f => f === 'geosite_v2fly.dat') ??
+        geoFiles.find(f => f.includes('geosite')) ??
+        'geosite_v2fly.dat'
+    const v2IP =
+        geoFiles.find(f => f === 'geoip_v2fly.dat') ??
+        geoFiles.find(f => f.includes('geoip')) ??
+        'geoip_v2fly.dat'
+    const zkeenIP = geoFiles.find(f => f === 'zkeenip.dat')
+
+    const presets: {
+        id: string
+        title: string
+        hint: string
+        action: RouteAction
+        groupName: string
+        entries: { domains: string[]; ips: string[] }
+    }[] = [
+        {
+            id: 'adblock',
+            title: 'AdBlock — реклама и трекеры',
+            hint: 'category-ads-all + Google/Yandex аналитика и Firebase',
+            action: 'block',
+            groupName: 'AdBlock',
+            entries: {
+                domains: [
+                    `ext:${v2Site}:category-ads-all`,
+                    'keyword:google-analytics',
+                    'keyword:analytics.yandex',
+                    'domain:appcenter.ms',
+                    'domain:app-measurement.com',
+                    'domain:firebase.io',
+                    'domain:crashlytics.com',
+                ],
+                ips: [],
+            },
+        },
+        {
+            id: 'ru-services',
+            title: 'РФ-сервисы, Steam и доменные зоны',
+            hint: 'yandex, vk, steam, gov-ru, .moscow, .москва, .рус, .орг',
+            action: 'direct',
+            groupName: 'РФ сервисы',
+            entries: {
+                domains: [
+                    `ext:${v2Site}:category-gov-ru`,
+                    `ext:${v2Site}:yandex`,
+                    `ext:${v2Site}:vk`,
+                    `ext:${v2Site}:steam`,
+                    'domain:moscow',
+                    'domain:xn--80adxhks',
+                    'domain:xn--p1acf',
+                    'domain:xn--80asehdb',
+                    'domain:xn--c1avg',
+                    'domain:xn--80aswg',
+                    'domain:xn--d1acj3b',
+                ],
+                ips: [],
+            },
+        },
+        {
+            id: 'discord',
+            title: 'Discord',
+            hint: 'discord.com, dis.gd, geosite:discord' + (zkeenIP ? ' + zkeenip:discord' : ''),
+            action: 'proxy',
+            groupName: 'Discord',
+            entries: {
+                domains: [
+                    'domain:discord.com',
+                    'domain:dis.gd',
+                    `ext:${v2Site}:discord`,
+                ],
+                ips: zkeenIP ? [`ext:${zkeenIP}:discord`] : [],
+            },
+        },
+        {
+            id: 'telegram',
+            title: 'Telegram',
+            hint: 'geosite:telegram + geoip:telegram',
+            action: 'proxy',
+            groupName: 'Telegram',
+            entries: {
+                domains: [`ext:${v2Site}:telegram`],
+                ips: [
+                    `ext:${v2IP}:telegram`,
+                    ...(zkeenIP ? [`ext:${zkeenIP}:telegram`] : []),
+                ],
+            },
+        },
+        {
+            id: 'socials',
+            title: 'YouTube и соцсети',
+            hint: 'youtube, instagram, tiktok, whatsapp',
+            action: 'proxy',
+            groupName: 'Соцсети',
+            entries: {
+                domains: [
+                    `ext:${v2Site}:youtube`,
+                    `ext:${v2Site}:instagram`,
+                    `ext:${v2Site}:tiktok`,
+                    `ext:${v2Site}:whatsapp`,
+                ],
+                ips: [],
+            },
+        },
+    ]
+
+    return (
+        <Sheet open={open} onClose={onClose} title='Готовые пресеты'>
+            <Group footer='Пресет добавляется как отдельная папка в черновик — после выбора проверьте и нажмите «Применить».'>
+                {presets.map(p => (
+                    <Row
+                        key={p.id}
+                        label={
+                            <span className='flex items-center gap-2'>
+                                <span
+                                    className={cn(
+                                        'rounded-full border px-2 py-0.5 text-[11px] font-semibold',
+                                        ACTION_BADGE[p.action],
+                                    )}
+                                >
+                                    {ACTION_META[p.action].short}
+                                </span>
+                                <span>{p.title}</span>
+                            </span>
+                        }
+                        hint={p.hint}
+                        tone='tint'
+                        onClick={() => {
+                            onApplyPreset(p.action, p.groupName, p.entries)
+                            onClose()
+                        }}
+                    />
+                ))}
+            </Group>
+        </Sheet>
     )
 }

@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"xkeen-panel/internal/xkeen"
+
+	"github.com/go-chi/chi/v5"
 )
 
 type RoutingHandler struct {
@@ -224,5 +226,21 @@ func (h *RoutingHandler) HandleAdopt(w http.ResponseWriter, r *http.Request) {
 		"routing":        norm,
 		"backup":         h.store.BackupInfo(),
 		"external_rules": xkeen.ExternalRoutingRules(rt, top),
+	})
+}
+
+// HandleGeoDatTags — GET /api/routing/geodat/{file}
+func (h *RoutingHandler) HandleGeoDatTags(w http.ResponseWriter, r *http.Request) {
+	file := chi.URLParam(r, "file")
+	rt := h.detector.Runtime()
+	tags, err := xkeen.ListGeoDatTags(rt, file)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"file":  file,
+		"is_ip": xkeen.IsGeoIPFileName(file),
+		"tags":  tags,
 	})
 }
