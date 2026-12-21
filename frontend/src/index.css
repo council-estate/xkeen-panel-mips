@@ -40,6 +40,7 @@
 }
 
 .dark {
+    color-scheme: dark;
     --background: #07061a;
     --foreground: #ffffff;
     --card: #16152b;
@@ -264,6 +265,24 @@
         @apply font-sans;
         -webkit-font-smoothing: antialiased;
         -webkit-tap-highlight-color: transparent;
+    }
+    .dark * {
+        scrollbar-width: thin;
+        scrollbar-color: rgb(255 255 255 / 0.18) transparent;
+    }
+    .dark *::-webkit-scrollbar {
+        width: 6px;
+        height: 6px;
+    }
+    .dark *::-webkit-scrollbar-track {
+        background: transparent;
+    }
+    .dark *::-webkit-scrollbar-thumb {
+        background: rgb(255 255 255 / 0.16);
+        border-radius: 9999px;
+    }
+    .dark *::-webkit-scrollbar-thumb:hover {
+        background: rgb(255 255 255 / 0.3);
     }
 }
 
